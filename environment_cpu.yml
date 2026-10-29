@@ -1,0 +1,14 @@
+name: molttn-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy>=1.24
+  - h5py
+  - numba
+  - matplotlib>=3.8
+  - pytest>=7.0
+  - ruff>=0.4
+  - pip
+  - pip:
+      - -e .[domain,dev]

@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "molttn"
+version = "0.1.0"
+description = "Tree tensor networks with GPU (CuPy) support."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+   { name = "Evan Lambertson", email = "evanlambertson@outlook.com" },
+   { name = "Tim J. Zuehlsdorff" },
+   { name = "Kye E. Hunter" },
+]
+license = { text = "MIT" }
+
+# Core runtime dependencies; domain dependencies are in the optional extra.
+dependencies = [
+  "numpy>=1.24",
+  "h5py",
+]
+
+[project.optional-dependencies]
+visualize = ["matplotlib>=3.8"]
+# Domain runtime dependencies.
+domain = [
+  "numba",
+  "matplotlib>=3.8",
+]
+dev = [
+  "pytest>=7.0",
+  "ruff>=0.4",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
+markers = [
+  "gpu: requires CuPy and a CUDA device",
+  "integration: crosses package, file-format, workflow, or script boundaries",
+]
+
+[tool.ruff]
+line-length = 190
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E7", "E9", "E501", "F", "I"]
+
+[tool.ruff.lint.isort]
+split-on-trailing-comma = false
+
+[tool.ruff.format]
+line-ending = "lf"
+quote-style = "double"
+skip-magic-trailing-comma = true
