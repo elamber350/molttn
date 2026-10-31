@@ -12,7 +12,7 @@ from _sd_inputs import methylene_blue_sds
 from chain_mapping import SD, Bath, BathConfig, SDMatrix, generate_bath, load_bath, load_sd_mat
 from chain_mapping.shared.constants import HARTREE_TO_CM1
 from chain_mapping.spectral_densities.core import bose_occupation, therm_freqs
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN
 from plot_style import load_matplotlib
 
 pytestmark = pytest.mark.integration

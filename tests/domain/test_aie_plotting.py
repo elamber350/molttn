@@ -10,7 +10,7 @@ from plot_style import load_matplotlib, make_colorbar_mapping, plot_colored_seri
 
 @pytest.mark.parametrize("missing", [None, "energy", "norm"])
 def test_run_energy_and_norm_plots_use_saved_measurements(tmp_path, monkeypatch, missing) -> None:
-    from molecular_systems.lvc.molecules import METHYLENE_BLUE
+    from _molecules import METHYLENE_BLUE
     from molecular_systems.lvc.plotting import aie_run as plotting
 
     times = np.array([0.0, 0.5, 1.0])

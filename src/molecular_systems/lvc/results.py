@@ -23,7 +23,7 @@ class AIERunResult:
     energy_ref: float
     bath_path: Path | None = None
     source_mode: str | None = None
-    resume_path: Path | None = None
+    resume_from: Path | None = None
     extra_metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -38,6 +38,10 @@ class AIEResumeData:
     @property
     def final_time(self) -> float:
         return float(self.evolution.times[-1])
+
+    @property
+    def run_mode(self) -> str:
+        return str(self.metadata["run_mode"])
 
     def source_mode(self, *, fallback: str = "absorption") -> str:
         """Return the stored source mode, otherwise 'fallback'."""
@@ -118,7 +122,7 @@ def _build_aie_run_metadata(result: AIERunResult) -> dict[str, Any]:
         "energy_ref": result.energy_ref,
         "bath_path": result.bath_path,
         "source_mode": result.source_mode,
-        "resume_path": result.resume_path,
+        "resume_from": result.resume_from,
     }
     metadata.update({key: val for key, val in run_settings.items() if val is not None})
     return metadata

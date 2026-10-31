@@ -5,13 +5,13 @@ import pytest
 from _system_helpers import D1, D2, C, methylene_blue_coeffs, methylene_blue_config
 
 from chain_mapping import Bath, ChainCoeffs
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS
 from molecular_systems.lvc.network import SYS_SITE, build_tno, elec_source_operators, resolve_network
 from tests._dense_tree_helpers import dense_matrix_from_tno
 
 
 def test_tno_topology_and_root_entries() -> None:
-    system, ttn_config = methylene_blue_config(chain_len=2, fock_dim_prof=(3,))
+    system, ttn_config = methylene_blue_config(chain_len=2, fock_dim_prof_by_coord={"*": (3,)})
     bath = methylene_blue_coeffs(chain_len=2)
     tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
 
@@ -34,7 +34,7 @@ def test_tno_topology_and_root_entries() -> None:
 
 @pytest.mark.parametrize("n", [1, 3])
 def test_zero_lrc_removal_preserves_ham(n: int) -> None:
-    system, ttn_config = methylene_blue_config(chain_len=n, fock_dim_prof_by_coord={"D1_D2": (1,)})
+    system, ttn_config = methylene_blue_config(chain_len=n, fock_dim_prof_by_coord={"*": (2,), "D1_D2": (1,)})
 
     def bath(with_zero_channel: bool) -> Bath:
         lrc_profs = (np.zeros(n),) if with_zero_channel else ()

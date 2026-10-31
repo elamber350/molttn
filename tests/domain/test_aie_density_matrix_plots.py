@@ -7,7 +7,7 @@ import pytest
 
 matplotlib = pytest.importorskip("matplotlib")
 
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, PORPHIN
+from _molecules import METHYLENE_BLUE, PORPHIN
 from molecular_systems.lvc.plotting import aie_run as plotting
 from molecular_systems.lvc.plotting import density_matrix
 from molecular_systems.lvc.plotting.density_matrix import _normalize_coh, _normalize_pop, plot_coherences, plot_populations

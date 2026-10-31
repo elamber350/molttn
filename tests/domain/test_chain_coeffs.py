@@ -140,7 +140,7 @@ def test_system_coord_names_are_unprefixed():
 
 def test_package_apis_are_available() -> None:
     from chain_mapping import chain_coeffs
-    from molecular_systems.lvc.molecules import METHYLENE_BLUE, PORPHIN
+    from _molecules import METHYLENE_BLUE, PORPHIN
 
     assert callable(chain_coeffs.generate_bath)
     assert callable(chain_coeffs.eigvals_to_jacobi)

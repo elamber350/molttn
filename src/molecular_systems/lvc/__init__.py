@@ -1,6 +1,6 @@
 """LVC model -> tree network -> AIE run -> results.
 
-1. system, layout, config, molecules: electronic states, router tree, tree dimensions and the molecule catalog.
+1. system, layout, config: electronic states, router tree and tree dimensions.
 2. network: resolve_network, then the TNO, TNS, observable, bond-dimension and pulse-block builders.
 3. pulses, inputs, workflow: run_lvc_aie builds the shared AIEInputs once, then propagates each mode.
 4. results, plotting: run results, their HDF5 files and the plots made from them.

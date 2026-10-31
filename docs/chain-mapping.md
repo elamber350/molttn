@@ -69,10 +69,10 @@ This writes `bath.hdf5` for the [model example](molecular-workflows.md#building-
 
 ```python
 from chain_mapping import SD, BathConfig, generate_bath, load_sd_mat
-from molecular_systems.lvc.molecules import METHYLENE_BLUE as SYSTEM
-from molecular_systems.lvc.molecules import METHYLENE_BLUE_BLOCKS as BLOCKS
+COORDS = ("D1", "D2", "D1_D2")
+BLOCKS = (("D1", "D2"), ("D1_D2",))
 
-sd_mat = load_sd_mat("scripts/methylene_blue/bath/sd_mat.h5").in_order(SYSTEM.coords)
+sd_mat = load_sd_mat("scripts/methylene_blue/bath/sd_mat.h5").in_order(COORDS)
 temp_K = 0.0
 debye = SD.from_spec(sd_mat.freqs, shape="debye", cutoff_cm1=30, huang_rhys=0.03)
 ohmic = SD.from_spec(sd_mat.freqs, shape="ohmic", cutoff_cm1=100, huang_rhys=0.03)
@@ -116,7 +116,7 @@ Plots show the total auto SDs and nonzero cross SDs, without separate curves for
 
 1. Use the supplied SD matrix order.
    Molecular callers first use `sd_mat.in_order(system.coords)` to match their electronic operators.
-2. Project onto `correlation_blocks`, supplied as the molecule's `*_BLOCKS` by molecular callers.
+2. Project onto `correlation_blocks`, supplied as `BLOCKS` by each molecule's bath script.
    Omitting blocks or supplying `()` allows every cross.
    The largest removed entry is recorded as `correlation_projection_max` in metadata.
 3. Thermalize (Tamascelli, PRL 123, 090402): node −ω carries J(ω) n(ω) and node ω carries J(ω)(1 + n(ω)).

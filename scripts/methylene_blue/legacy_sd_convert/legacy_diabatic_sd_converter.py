@@ -3,13 +3,12 @@ from pathlib import Path
 import numpy as np
 
 from chain_mapping import SDMatrix, save_sd_mat
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
 
 
 def convert(mydir: Path) -> Path:
     mydir = Path(mydir).resolve()
     srcs = {("D1", "D1"): "s1.dat", ("D2", "D2"): "s2.dat", ("D1", "D2"): "cross.dat", ("D1_D2", "D1_D2"): "coup.dat"}
-    coords = METHYLENE_BLUE.coords
+    coords = ("D1", "D2", "D1_D2")
     freqs = None
     for pair, file in srcs.items():
         data = np.loadtxt(mydir / file, ndmin=2)

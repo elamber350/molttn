@@ -25,11 +25,8 @@ def _apply_lab_frame_phase_to_dcfs(dcfs: dict[str, np.ndarray], *, times: np.nda
     return {label: dcf * phase if label in labels else dcf for label, dcf in dcfs.items()}
 
 
-def _resolve_workflow_request(*, resume_path: str | Path | None, resume_mode: str, evolve_times_by_mode: Mapping[str, Sequence[float]]) -> tuple[str, dict[str, tuple[float, ...]]]:
-    """Validate optional workflow phases and normalize resume mode."""
-    normalized = str(resume_mode).strip().lower()
-    if normalized not in RUN_MODES:
-        raise ValueError(f"resume_mode must be one of {sorted(RUN_MODES)}, got {resume_mode!r}.")
+def _resolve_evolve_times_by_mode(evolve_times_by_mode: Mapping[str, Sequence[float]]) -> dict[str, tuple[float, ...]]:
+    """Validate each requested mode's grid; every grid starts at zero."""
     unknown_modes = set(evolve_times_by_mode).difference(RUN_MODES)
     if unknown_modes:
         raise ValueError(f"evolve_times_by_mode contains unknown run modes: {sorted(unknown_modes)}.")
@@ -40,11 +37,28 @@ def _resolve_workflow_request(*, resume_path: str | Path | None, resume_mode: st
         if not np.isclose(resolved[0], 0.0, rtol=0.0, atol=1e-12):
             raise ValueError(f"evolve_times_by_mode[{mode!r}] must start at zero.")
         resolved_times[mode] = resolved
+    return resolved_times
 
-    required_mode = normalized if resume_path is not None else "absorption"
-    if required_mode not in resolved_times:
-        raise ValueError(f"evolve_times_by_mode must contain {required_mode!r} times.")
-    return normalized, resolved_times
+
+def _resolve_resume_from(resume_from: tuple[str | Path, str] | None) -> tuple[Path | None, str]:
+    """Return the saved file (or None) and the mode the workflow starts at."""
+    if resume_from is None:
+        return None, "absorption"
+    try:
+        path, start_mode = resume_from
+    except (TypeError, ValueError) as exc:
+        raise ValueError("resume_from must be a (path, mode) pair.") from exc
+    start_mode = str(start_mode).strip().lower()
+    if start_mode not in RUN_MODES:
+        raise ValueError(f"resume_from mode must be one of {sorted(RUN_MODES)}, got {start_mode!r}.")
+    return Path(path), start_mode
+
+
+def _modes_to_run(requested_modes: Sequence[str], *, start_mode: str) -> tuple[str, ...]:
+    """Return the requested modes in workflow order, skipping those before 'start_mode'."""
+    if start_mode not in requested_modes:
+        raise ValueError(f"evolve_times_by_mode must contain {start_mode!r} times.")
+    return tuple(mode for mode in RUN_MODES[RUN_MODES.index(start_mode) :] if mode in requested_modes)
 
 
 def _times_for_mode(times_by_mode: Mapping[str, Sequence[float]] | None, mode: str, *, label: str) -> Sequence[float]:
@@ -84,8 +98,7 @@ def run_lvc_aie(
     fock_growth: FockGrowth | None,
     pulse: GaussianPulse | None = None,
     schmidt_times_by_mode: Mapping[str, Sequence[float]] | None = None,
-    resume_path: str | Path | None = None,
-    resume_mode: str = "absorption",
+    resume_from: tuple[str | Path, str] | None = None,
     ckpt_times_by_mode: Mapping[str, Sequence[float]] | None = None,
     ckpt_overwrite_by_mode: Mapping[str, bool] | None = None,
     write_times_by_mode: Mapping[str, Sequence[float]] | None = None,
@@ -98,8 +111,7 @@ def run_lvc_aie(
     1. Load the bath (and the saved run if resuming).
     2. Resolve the tree layout and build the TNS.
     3. Build the TNO, bond dimensions, observables, pulse hooks and adaptive-growth hooks.
-    4. Propagate each requested mode in order, starting at 'resume_mode' when resuming.
-       Imaginary time starts from absorption, emission starts from the latest of the two.
+    4. Propagate each requested mode in order, starting at the 'resume_from' mode when given. Imaginary time starts from absorption, emission starts from the latest of the two.
 
     A pulse applies only during absorption; later modes use the static Hamiltonian.
 
@@ -110,11 +122,11 @@ def run_lvc_aie(
         temp_K: Bath temperature in Kelvin expected in the bath file.
         evolve_times_by_mode: Initial and post-step times for each requested workflow mode.
         chain_growth: Chain growth, or None to activate every site. Resume keeps the saved active sites.
-        fock_growth: Fock growth, or None to keep fixed Fock dimensions. Every bath site records its normalized Fock-edge population at 'fock_growth.offset' levels below the top, or at the top when None.
+        fock_growth: Fock growth, or None to keep fixed Fock dimensions. Every bath site records its normalized Fock-edge population at 'fock_growth.offset' levels below top (top when None).
         pulse: Optional explicit absorption pulse in atomic units. Fresh driven runs start in S0; resume recovers the saved pulse when omitted.
         schmidt_times_by_mode: Post-step Schmidt-record times for each workflow mode.
-        resume_path: Optional explicit resumable '<mode>.h5' file or checkpoint path.
-        resume_mode: Workflow mode represented by 'resume_path'.
+        resume_from: Optional ('<mode>.h5' or checkpoint file, start mode). The saved mode continues when it is the start mode, and its times must contain the saved final time;
+            a later start mode begins from the saved final TNS at zero. Requested modes before the start mode are skipped.
         ckpt_times_by_mode: Times at which each mode's file is written and also kept as '<mode>_t<time>.h5'.
         ckpt_overwrite_by_mode: Modes whose new checkpoint deletes the previous one written by this run (default False).
         write_times_by_mode: Times at which each mode's file is rewritten (and plotted) without a snapshot.
@@ -124,7 +136,9 @@ def run_lvc_aie(
     Returns:
         Workflow results for the requested modes.
     """
-    resume_mode, evolve_times_by_mode = _resolve_workflow_request(resume_path=resume_path, resume_mode=resume_mode, evolve_times_by_mode=evolve_times_by_mode)
+    evolve_times_by_mode = _resolve_evolve_times_by_mode(evolve_times_by_mode)
+    resume_path, start_mode = _resolve_resume_from(resume_from)
+    modes = _modes_to_run(tuple(evolve_times_by_mode), start_mode=start_mode)
     ckpt_overwrite_by_mode = dict(ckpt_overwrite_by_mode or {})
     if unknown_modes := set(ckpt_overwrite_by_mode).difference(RUN_MODES):
         raise ValueError(f"ckpt_overwrite_by_mode contains unknown run modes: {sorted(unknown_modes)}.")
@@ -137,8 +151,7 @@ def run_lvc_aie(
         chain_growth=chain_growth,
         fock_growth=fock_growth,
         pulse=pulse,
-        resume_path=resume_path,
-        resume_mode=resume_mode,
+        resume_from=resume_path,
     )
     run_mode = partial(
         _run_mode,
@@ -153,16 +166,18 @@ def run_lvc_aie(
     )
 
     resume = inputs.resume
+    saved_mode = None if resume is None else resume.run_mode
+    if saved_mode is not None and RUN_MODES.index(start_mode) < RUN_MODES.index(saved_mode):
+        raise ValueError(f"Cannot start {start_mode} from a saved {saved_mode} run.")
     workflow_result: dict[str, AIERunResult] = {}
-    source_tns, tno, source_mode = inputs.tns, inputs.tno, None
-    for mode in RUN_MODES[RUN_MODES.index(resume_mode) if resume is not None else 0 :]:
-        if mode not in evolve_times_by_mode:
-            continue
-        if resume is not None and mode == resume_mode:
+    source_tns, tno, source_mode = inputs.tns, inputs.tno, saved_mode
+    for mode in modes:
+        if mode == saved_mode:
             result = run_mode(mode, source_tns.copy(), tno, source_mode=None if mode == "absorption" else resume.source_mode(), resume_data=resume)
         else:
             initial_tns = _prepare_emission_initial_tns(system, source_tns.copy()) if mode == "emission" else source_tns.copy()
-            result = run_mode(mode, initial_tns, tno, source_mode=source_mode)
+            source_path = resume.path if resume is not None and mode == start_mode else None
+            result = run_mode(mode, initial_tns, tno, source_mode=source_mode, source_path=source_path)
         workflow_result[mode] = result
         source_tns, tno, source_mode = result.evolution.latest_tns, result.evolution.tno, mode
     if output_dir is not None:
@@ -185,6 +200,7 @@ def _run_mode(
     backend: BackendName,
     source_mode: str | None = None,
     resume_data: AIEResumeData | None = None,
+    source_path: Path | None = None,
 ) -> AIERunResult:
     """Propagate one mode from 'initial_tns' (or extend 'resume_data') and write its outputs."""
     system, pulse = inputs.system, inputs.pulse
@@ -233,7 +249,7 @@ def _run_mode(
             energy_ref=system.frame_energy,
             bath_path=inputs.bath_path,
             source_mode=source_mode,
-            resume_path=None if resume_data is None else resume_data.path,
+            resume_from=source_path if resume_data is None else resume_data.path,
             extra_metadata=pulse_metadata(pulse, active=mode == "absorption"),
         )
 

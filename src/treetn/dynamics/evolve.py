@@ -49,9 +49,8 @@ def evolve(
         update_tdep_ham: Callback update_tdep_ham(tno, time) that sets the time-dependence of the Hamiltonian.
             During timesteps the time is set to the midpoint of current and previous times for second-order accuracy.
             Also called initially and at endpoints so that measurements of H (i.e. the energy) are correct and checkpoints contain psi(t) and H(t) rather than H(t-dt/2).
-        adaptive_basis_hook: Callback invoked before each sweep with the latest measurements.
-            Intended use is updating the state and Hamiltonian to adapt the basis.
-            Return True to rebuild measurement operators and environments.
+        adaptive_basis_hook: Callback invoked before each sweep with the latest measurements. Intended use is updating the state and Hamiltonian to adapt the basis.
+            Return True to rebuild measurement operators. Virtual bond growth recanonicalizes and rebuilds environments.
         after_step_hook: Callback invoked after each sweep on current EvolutionRun. Intended use is checkpointing and writing.
         after_step_hook_times: Times at which to invoke after_step_hook. None invokes it after every sweep.
         sites_to_record_phys_dims: Sites whose current dimensions are saved as 'phys_dim_<site>' measurements.
@@ -126,13 +125,16 @@ def evolve(
     total_steps = len(evolve_times) - 1
     for step, (current_time, next_time) in enumerate(zip(evolve_times, evolve_times[1:]), start=1):
         step_started = perf_counter()
-        # Check if the basis changes; invalidates the measurement operators and cached envs
+        # Basis changes invalidate the measurement operators; zero-padded physical axes preserve the gauge and envs.
+        # Zero-padded bonds break the isometries, so they need canonicalizing (giving 1TDVP the new directions) and fresh envs.
+        chi_by_bond = tns.chi_by_bond
         if adaptive_basis_hook is not None and adaptive_basis_hook(tns, tno, latest_measurements):
             validate_tns_tno_compatibility(tns, tno)
             site_ops = _resolve_site_ops(site_ops, backend, tns.phys_dim_by_site)
             _validate_site_ops(tns, site_ops)
-            tns.canonicalize()
-            awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
+            if tns.chi_by_bond != chi_by_bond:
+                tns.canonicalize()
+                awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
 
         # Propagate to next time and update diagnostics
         record_schmidt = next_schmidt_idx < len(schmidt_times) and np.isclose(next_time, schmidt_times[next_schmidt_idx], rtol=1e-12, atol=1e-12)

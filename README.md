@@ -21,14 +21,14 @@ Run these commands from the `molttn` repository root.
 
 ```bash
 conda env create -f environment_cpu.yml
-conda activate moltn-cpu
+conda activate molttn-cpu
 ```
 
 ### GPU
 
 ```bash
 conda env create -f environment.yml
-conda activate moltn-gpu
+conda activate molttn-gpu
 ```
 
 Both environment files install the project in editable mode with domain and development dependencies.
@@ -78,15 +78,16 @@ With `output_dir` set, each AIE mode writes `<output_dir>/<mode>/<mode>.h5`, con
 The file is rewritten atomically at configured write/checkpoint times and at the final time.
 Checkpoints also retain `<mode>_t<time>.h5` snapshots.
 
-To resume, set these fields in the model's AIE script:
+To resume, set this field in the model's AIE script to a saved `<mode>.h5` or checkpoint file and the mode to start:
 
 ```python
-resume_path = "output/absorption/absorption.h5"
-resume_mode = "absorption"
+resume_from = ("output/absorption/absorption_t5000.h5", "absorption")  # continue absorption
+resume_from = ("output/absorption/absorption_t5000.h5", "emission")    # emission from the saved absorption state
 ```
 
-Supply a time grid that includes the saved time and the desired later times.
-Keep the original bath file available. `resume_path` must name an HDF5 file.
+When the start mode is the saved mode, its time grid must still start at 0 and contain the saved final time; propagation continues from there.
+A later start mode begins from the saved final state at its own t = 0. Requested modes before the start mode are skipped, and later ones follow as usual.
+Keep the original bath file available.
 See the [molecular workflow reference](docs/molecular-workflows.md) for growth settings, pulse recovery, measurements and plotting.
 
 ## Core-only usage

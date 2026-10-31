@@ -52,7 +52,7 @@ def test_initial_dims_reject_unactivatable_tail():
 
 
 def _config(chain_len):
-    return methylene_blue_config(chain_len=chain_len, chi_prof=ChiProfile(chi_max=4, chi_min=4, center=0.0, sharpness=6.0))
+    return methylene_blue_config(chain_len=chain_len, chi_prof_by_coord={"*": ChiProfile(chi_max=4, chi_min=4, center=0.0, sharpness=6.0)})
 
 
 def _growth(**changes):
@@ -164,8 +164,7 @@ def test_grow_matches_across_checkpoint_resume(tmp_path, grow_step):
         ttn_config=ttn_config,
         **options,
         evolve_times_by_mode={"absorption": times},
-        resume_path=tmp_path / "out" / "absorption" / f"absorption_t{times[2]:g}.h5",
-        resume_mode="absorption",
+        resume_from=(tmp_path / "out" / "absorption" / f"absorption_t{times[2]:g}.h5", "absorption"),
     )["absorption"].evolution
 
     validate_tns_tno_compatibility(continued.latest_tns, continued.tno)

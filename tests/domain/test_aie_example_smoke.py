@@ -26,7 +26,7 @@ def test_aie_build_and_evolve_smoke() -> None:
 
 def test_aie_evolve_smoke_auto_requested_chi_oversized_equal_branch_requested_chi() -> None:
     system, ttn_config = methylene_blue_config(
-        chi_prof=ChiProfile(chi_max=99, chi_min=99, center=0.0, sharpness=6.0),
+        chi_prof_by_coord={"*": ChiProfile(chi_max=99, chi_min=99, center=0.0, sharpness=6.0)},
         chain_max_len_by_coord={"D1": 2, "D2": 1, "D1_D2": 1},
     )
     result = _evolve(system, methylene_blue_coeffs(chain_len=2), ttn_config=ttn_config)

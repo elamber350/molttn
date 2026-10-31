@@ -5,7 +5,7 @@ from _system_helpers import system_config
 
 from chain_mapping import Bath, ChainCoeffs
 from molecular_systems import ChiProfile, ElectronicSystem, TTNConfig
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS
 from molecular_systems.lvc.network import build_initial_tns, build_requested_chi, build_site_ops, build_tno, resolve_network
 from tests._dense_tree_helpers import dense_matrix_from_tno, dense_state_from_tns, exact_evolution
 from treetn import evolve
@@ -19,8 +19,8 @@ def _build_config() -> tuple[ElectronicSystem, TTNConfig]:
         energies=(0.16362248909798904 - shift, 0.17237880283375867 - shift),
         couplings=(0.00019190622820434788,),
         dipoles=(0.49521456073613873, 2.1986185563837273),
-        fock_dim_prof=(2,),
-        chi_prof=ChiProfile(chi_max=3, chi_min=3, center=0.0, sharpness=6.0),
+        fock_dim_prof_by_coord={"*": (2,)},
+        chi_prof_by_coord={"*": ChiProfile(chi_max=3, chi_min=3, center=0.0, sharpness=6.0)},
     )
 
 

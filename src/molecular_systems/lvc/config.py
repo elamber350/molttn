@@ -15,7 +15,6 @@ def _normalize_fock_dim_prof(prof: tuple[int, ...], name: str) -> tuple[int, ...
 
 
 def _chi_taper(n_bonds: int, *, chi_max: int, chi_min: int, center: float, sharpness: float) -> list[int]:
-
     if n_bonds == 1:
         return [chi_max]
 
@@ -63,33 +62,27 @@ class ChiProfile:
 class TTNConfig:
     """Tree layout, bond dimensions, Fock dimensions and maximum chain lengths.
 
-    Every field is required. Chain dictionaries are keyed by the system's coordinates.
-    Per-chain overrides replace the shared bond prof or Fock prof; each prof
-    repeats its final entry. Unspecified maximum lengths use all coefficients.
-    'router_layout=RouterLayout()' attaches every chain to the root. Routers inherit their
-    nearest declared ancestor's dimension, otherwise 'router_chi'.
+    Every field is required. Chain dictionaries are keyed by the system's coordinates or '*';
+    an exact coordinate entry takes precedence over '*'. Fock and bond profs must cover every
+    coordinate; each prof repeats its final entry. Unspecified maximum lengths use all coefficients.
+    'router_layout=RouterLayout()' attaches every chain to the root. Each router uses its own
+    'router_chi_by_router' entry, else its nearest named ancestor's, else '*'; every router must be covered.
     Fock dims are initial dims; ChainGrowth and FockGrowth control adaptive growth.
     Model-dependent checks run during assembly.
     """
 
     router_layout: RouterLayout
-    router_chi: int | None
     router_chi_by_router: dict[str, int]
     chain_max_len_by_coord: dict[str, int]
-    fock_dim_prof: tuple[int, ...]
     fock_dim_prof_by_coord: dict[str, tuple[int, ...]]
-    chi_prof: ChiProfile
     chi_prof_by_coord: dict[str, ChiProfile]
 
     def __post_init__(self) -> None:
         if not isinstance(self.router_layout, RouterLayout):
             raise ValueError("router_layout must be a RouterLayout.")
-        if self.router_chi is not None:
-            object.__setattr__(self, "router_chi", validate(self.router_chi, dtype=int, ge=1, name="router_chi"))
-        if not isinstance(self.chi_prof, ChiProfile) or any(not isinstance(t, ChiProfile) for t in self.chi_prof_by_coord.values()):
+        if any(not isinstance(t, ChiProfile) for t in self.chi_prof_by_coord.values()):
             raise ValueError("Bond profs must be ChiProfile instances.")
         max_len_by_coord = {key: validate(value, dtype=int, ge=1, name=f"chain_max_len_by_coord[{key}]") for key, value in self.chain_max_len_by_coord.items()}
-        object.__setattr__(self, "fock_dim_prof", _normalize_fock_dim_prof(self.fock_dim_prof, "fock_dim_prof"))
         profs = {key: _normalize_fock_dim_prof(prof, f"fock_dim_prof_by_coord[{key}]") for key, prof in self.fock_dim_prof_by_coord.items()}
         router_dims = {key: validate(value, dtype=int, ge=1, name=f"router_chi_by_router[{key}]") for key, value in self.router_chi_by_router.items()}
         for name, vals in (
@@ -103,23 +96,36 @@ class TTNConfig:
     def validate(self, system: ElectronicSystem) -> None:
         """Check system-dependent router names, dimensions and coordinates."""
         for name in ("chain_max_len_by_coord", "fock_dim_prof_by_coord", "chi_prof_by_coord"):
-            extra = set(getattr(self, name)) - set(system.coords)
+            extra = set(getattr(self, name)) - set(system.coords) - {"*"}
             if extra:
                 raise ValueError(f"Unknown coordinates in {name}: {sorted(extra)}.")
+        for name in ("fock_dim_prof_by_coord", "chi_prof_by_coord"):
+            missing = [] if "*" in getattr(self, name) else [coord for coord in system.coords if coord not in getattr(self, name)]
+            if missing:
+                raise ValueError(f"{name} must set '*' or cover these coordinates: {missing}.")
         extra = set(self.router_layout.router_of_coord()) - set(system.coords)
         if extra:
             raise ValueError(f"Unknown coordinates in router_layout: {sorted(extra)}.")
         routers = self.router_layout.routers()
-        if not set(self.router_chi_by_router) <= set(routers):
+        if not set(self.router_chi_by_router) - {"*"} <= set(routers):
             raise ValueError(f"Router bond dimensions must name routers of the layout: {sorted(routers)}.")
-        if self.router_chi is None:
+        if "*" not in self.router_chi_by_router:
             missing = [name for name, ancestors in routers.items() if not any(key in self.router_chi_by_router for key in (name, *ancestors))]
             if missing:
-                raise ValueError(f"Specify router_chi or router_chi_by_router covering these routers: {missing}.")
+                raise ValueError(f"router_chi_by_router must set '*' or cover these routers: {missing}.")
+
+    def chain_max_len(self, anchor: str, n_coeffs: int) -> int:
+        """Return the anchor's maximum chain length, else the '*' entry, else 'n_coeffs'."""
+        return self.chain_max_len_by_coord.get(anchor, self.chain_max_len_by_coord.get("*", n_coeffs))
+
+    def chi_prof(self, anchor: str) -> ChiProfile:
+        """Return the anchor's bond prof, else the '*' entry."""
+        return self.chi_prof_by_coord[anchor if anchor in self.chi_prof_by_coord else "*"]
 
     def fock_dims(self, anchor: str, chain_len: int) -> tuple[int, ...]:
-        """Expand the anchor's Fock prof to 'chain_len' sites by repeating its final entry."""
-        prof = self.fock_dim_prof_by_coord.get(anchor, self.fock_dim_prof)
+        """Expand the anchor's Fock prof (else the '*' entry) to 'chain_len' sites by repeating its final entry."""
+        key = anchor if anchor in self.fock_dim_prof_by_coord else "*"
+        prof = self.fock_dim_prof_by_coord[key]
         if len(prof) > chain_len:
-            raise ValueError(f"fock_dim_prof_by_coord[{anchor!r}] has length {len(prof)} > chain_len={chain_len}.")
+            raise ValueError(f"fock_dim_prof_by_coord[{key!r}] has length {len(prof)} > chain_len={chain_len}.")
         return prof + (prof[-1],) * (chain_len - len(prof))

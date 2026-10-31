@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from chain_mapping.shared.constants import HARTREE_TO_EV
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, PORPHIN
+from _molecules import METHYLENE_BLUE, PORPHIN
 from molecular_systems.lvc.plotting import aie_run as run_plotting
 from molecular_systems.lvc.plotting import spectrum as spectrum_plotting
 from molecular_systems.lvc.plotting.spectrum import compute_continuous_ft, compute_spectrum

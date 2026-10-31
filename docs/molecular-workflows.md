@@ -4,9 +4,9 @@
 
 ## Systems and tree configuration
 
-The methylene blue (diabatic states D1, D2), porphin (Qx, Qy, Bx, By), and example systems are defined once in `src/molecular_systems/lvc/molecules.py` as `ElectronicSystem`s (states, energies, couplings, dipoles), next to their bath correlation blocks (`PORPHIN_BLOCKS`, ...) and named router layouts (`PORPHIN_LAYOUTS`, ...).
-Chain generation and AIE import the same object, for example `from molecular_systems.lvc.molecules import TOY_MODEL as SYSTEM`.
-Edit the module to change a system for both workflows, or vary parameters in one script with `dataclasses.replace(SYSTEM, energies=...)`.
+Each molecule's scripts (`scripts/<molecule>/`) define its parameters where they are used.
+The bath script declares the coordinate order and correlation blocks (`COORDS`, `BLOCKS`); the AIE script declares the `ElectronicSystem` (states, energies, couplings, dipoles) and its router layout.
+`resolve_network` raises if the bath's coordinates are not the system's coordinates.
 
 State names start with a letter and contain only letters and digits (no underscores); S0, id and ham are reserved.
 Coordinates follow from the states: `<state>` tuning coordinates, then `<a>_<b>` couplings.
@@ -14,7 +14,7 @@ Every model shares the same code path:
 
 | Step | Function |
 | --- | --- |
-| Generate coefficients | `chain_mapping.generate_bath(sd_mat, BathConfig(...), correlation_blocks=PORPHIN_BLOCKS)` |
+| Generate coefficients | `chain_mapping.generate_bath(sd_mat, BathConfig(...), correlation_blocks=BLOCKS)` |
 | Store / read coefficients | `save_bath`, `load_bath(path)` |
 | Define the system | `molecular_systems.ElectronicSystem(name=..., states=..., energies=..., couplings=..., dipoles=...)` |
 | Configure the tree | `molecular_systems.TTNConfig(router_layout=RouterLayout(...), ...)` |
@@ -28,18 +28,18 @@ A new model needs only a new `ElectronicSystem` and, for a correlated bath, its 
 ### Building and running a model
 
 ```python
-from molecular_systems import ChainGrowth, ChiProfile, FockGrowth, RouterLayout, TTNConfig, run_lvc_aie
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
+from molecular_systems import ChainGrowth, ChiProfile, ElectronicSystem, FockGrowth, RouterLayout, TTNConfig, run_lvc_aie
 
-system = METHYLENE_BLUE
+system = ElectronicSystem(
+    name="methylene_blue", states=("D1", "D2"),
+    energies=(0.14837152039509222, 0.15712783413086184), couplings=(0.00019190622820434788,), dipoles=(0.49521456073613873, 2.1986185563837273),
+)
 temp_K = 0.0  # Must match bath.hdf5; see the chain-mapping reference.
 ttn_config = TTNConfig(
-    router_layout=RouterLayout(), router_chi=None, router_chi_by_router={},
-    chain_max_len_by_coord={"D1": 3, "D2": 3, "D1_D2": 3},  # Use {} for every coefficient.
-    fock_dim_prof=(4,),
-    fock_dim_prof_by_coord={"D1": (3, 2)},
-    chi_prof=ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0),
-    chi_prof_by_coord={},
+    router_layout=RouterLayout(), router_chi_by_router={},
+    chain_max_len_by_coord={"*": 3},  # Use {} for every coefficient.
+    fock_dim_prof_by_coord={"*": (4,), "D1": (3, 2)},
+    chi_prof_by_coord={"*": ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0)},
 )
 chain_growth = ChainGrowth(
     init_len=2,
@@ -59,8 +59,9 @@ Router names and chain anchors are checked against the model when building netwo
 Saved run metadata uses flat system and TTN configuration fields, including `couplings`, plus nested `chain_growth` and `fock_growth` groups for enabled growth.
 `AIERunResult.config` contains that combined metadata mapping.
 Pass `None` or `{}` explicitly when you want their documented automatic or empty-override behavior.
-`fock_dim_prof` applies to all chains unless an entry in `fock_dim_prof_by_coord` replaces the entire prof for that coordinate.
-Pass `{}` for no overrides; unknown coordinate labels raise an error.
+`chain_max_len_by_coord`, `fock_dim_prof_by_coord` and `chi_prof_by_coord` are keyed by coordinate or `"*"` (every other coordinate); an exact coordinate entry replaces the `"*"` entry.
+`fock_dim_prof_by_coord` and `chi_prof_by_coord` must cover every coordinate; `chain_max_len_by_coord` coordinates left out use every coefficient.
+Unknown coordinate labels raise an error.
 Each prof repeats its last entry, so `(4,)` means dimension 4 along the entire chain.
 
 The electronic root holds `(S0, *system.states)`.
@@ -77,10 +78,9 @@ Router layouts place chains under scalar routers named `router_<router>`; anchor
 Each router maps to a sequence of children: strings name bath-chain anchors, and dictionaries declare nested routers.
 A sequence can mix both, so the layout alone specifies every chain attachment.
 Routers are built as declared; empty routers are omitted.
-Routers inherit the `router_chi_by_router` entry of their nearest declared ancestor, else `router_chi`.
-Router dimensions must be specified explicitly: provide a numeric `router_chi`, or explicitly pass `router_chi=None` with `router_chi_by_router` covering every router through explicit entries or inheritance.
-For layouts without routers, pass `router_chi=None` and `router_chi_by_router={}`.
-`METHYLENE_BLUE_LAYOUTS` holds `flat` (all chains on the root) and `tuning` (D1 and D2 under one router).
+Each router uses its own `router_chi_by_router` entry, else its nearest named ancestor's, else the `"*"` entry; uncovered routers raise an error.
+For layouts without routers, pass `router_chi_by_router={}`.
+For methylene blue, `RouterLayout()` puts all chains on the root and `RouterLayout({"tuning": ("D1", "D2")})` puts D1 and D2 under one router.
 
 Methylene blue D1/D2 labels denote the diabatic basis, not adiabatic S1/S2 states.
 

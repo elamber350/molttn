@@ -11,7 +11,7 @@ from molecular_systems.bath_chains.adaptive import make_fock_grow_hook
 from molecular_systems.bath_chains.layout import ChainBranch
 from molecular_systems.bath_chains.observables import build_fock_site_ops
 from molecular_systems.bath_chains.operators import bosonic_number, bosonic_position
-from molecular_systems.lvc.molecules import PORPHIN
+from _molecules import PORPHIN
 from tests._dense_reference import hermitian_exponential
 from treetn import evolve, load_evolution_run
 from treetn.backend import is_cupy_array, to_numpy
@@ -42,10 +42,10 @@ def _molecular_problem(model_name, tmp_path):
     if model_name == "methylene_blue":
         write_methylene_blue_coeffs(path)
         # Initial dimension one clips requested bond dimensions; restarting must not enlarge them.
-        return run_lvc_aie, methylene_blue_config(fock_dim_prof_by_coord={"D1": (1,)}), path
+        return run_lvc_aie, methylene_blue_config(fock_dim_prof_by_coord={"*": (2,), "D1": (1,)}), path
     from test_correlated_models import _small_coeffs
 
-    setup = system_config(system=PORPHIN, energies=(0.1, 0.2, 0.3, 0.4), router_chi=8, fock_dim_prof=(1,))
+    setup = system_config(system=PORPHIN, energies=(0.1, 0.2, 0.3, 0.4), router_chi_by_router={"*": 8}, fock_dim_prof_by_coord={"*": (1,)})
     return run_lvc_aie, setup, save_bath(_small_coeffs(), path)
 
 
@@ -54,7 +54,7 @@ def _molecular_problem(model_name, tmp_path):
 def test_grow_across_phases_and_checkpoint_resume(model_name, offset, tmp_path):
     runner, (system, ttn_config), path = _molecular_problem(model_name, tmp_path)
     if offset:
-        ttn_config = replace(ttn_config, fock_dim_prof=(offset + 1,), fock_dim_prof_by_coord={})
+        ttn_config = replace(ttn_config, fock_dim_prof_by_coord={"*": (offset + 1,)})
     times = [0.0, 0.03, 0.06, 0.09]
     threshold = 1e-10
     grow_step = 2
@@ -75,7 +75,7 @@ def test_grow_across_phases_and_checkpoint_resume(model_name, offset, tmp_path):
             assert metadata["fock_growth"]["thresh"][()] == threshold
             assert metadata["fock_growth"]["step"][()] == grow_step
             assert metadata["fock_growth"]["offset"][()] == offset
-        continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={mode: times}, resume_path=checkpoint, resume_mode=mode)
+        continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={mode: times}, resume_from=(checkpoint, mode))
         actual = continued[mode].evolution
         validate_tns_tno_compatibility(actual.latest_tns, actual.tno)
         assert actual.latest_tns.phys_dim_by_site == expected.latest_tns.phys_dim_by_site

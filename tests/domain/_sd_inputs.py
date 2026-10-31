@@ -1,7 +1,7 @@
 import numpy as np
 
 from chain_mapping import SDMatrix
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
+from _molecules import METHYLENE_BLUE
 
 
 def methylene_blue_sds(scales=(1.0, 1.4, 0.5, 0.8)):

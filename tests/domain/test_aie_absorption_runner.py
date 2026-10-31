@@ -14,7 +14,7 @@ from _system_helpers import D1, D2, NO_GROWTH, C, methylene_blue_config, real_ti
 
 from molecular_systems import ChiProfile, plot_aie_run, run_lvc_aie
 from molecular_systems.lvc import save_aie_outputs
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
+from _molecules import METHYLENE_BLUE
 from molecular_systems.lvc.plotting.spectrum import compute_spectrum
 
 
@@ -83,9 +83,8 @@ def test_save_aie_outputs_keeps_per_site_occs_and_fock_metadata(tmp_path: Path) 
     write_methylene_blue_coeffs(coeff_path, chain_len=3)
     system, ttn_config = methylene_blue_config(
         chain_len=3,
-        chi_prof=ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0),
-        fock_dim_prof=(3, 2),
-        fock_dim_prof_by_coord={"D1": (4, 2)},
+        chi_prof_by_coord={"*": ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0)},
+        fock_dim_prof_by_coord={"*": (3, 2), "D1": (4, 2)},
     )
 
     workflow = run_lvc_aie(system, ttn_config=ttn_config, **NO_GROWTH, bath_path=coeff_path, temp_K=0.0, evolve_times_by_mode=real_time())
@@ -97,12 +96,12 @@ def test_save_aie_outputs_keeps_per_site_occs_and_fock_metadata(tmp_path: Path) 
         assert data["fock_occ_bath_D1_0"].shape == (2,)
         assert data["fock_occ_bath_D1_1"].shape == (2,)
         assert metadata["model"].asstr()[()] == "methylene_blue"
-        assert metadata["fock_dim_prof"][()].tolist() == [3, 2]
+        assert metadata["fock_dim_prof_by_coord"]["*"][()].tolist() == [3, 2]
         assert metadata["fock_dim_prof_by_coord"]["D1"][()].tolist() == [4, 2]
-        assert metadata["chi_prof"]["chi_max"][()] == 3
-        assert metadata["chi_prof"]["chi_min"][()] == 2
-        assert np.isclose(float(metadata["chi_prof"]["center"][()]), 0.0)
-        assert np.isclose(float(metadata["chi_prof"]["sharpness"][()]), 6.0)
+        assert metadata["chi_prof_by_coord"]["*"]["chi_max"][()] == 3
+        assert metadata["chi_prof_by_coord"]["*"]["chi_min"][()] == 2
+        assert np.isclose(float(metadata["chi_prof_by_coord"]["*"]["center"][()]), 0.0)
+        assert np.isclose(float(metadata["chi_prof_by_coord"]["*"]["sharpness"][()]), 6.0)
 
 
 def test_run_lvc_aie_records_schmidt_via_generic_evolution_hook_and_exports_timeseries(tmp_path: Path) -> None:
@@ -157,11 +156,11 @@ def test_run_lvc_aie_absorption_resume_merges_prev_output(tmp_path: Path) -> Non
         temp_K=0.0,
         evolve_times_by_mode=real_time(final_time=2.0),
         schmidt_times_by_mode={"absorption": [1.0, 2.0]},
-        resume_path=first_paths["absorption_h5"],
+        resume_from=(first_paths["absorption_h5"], "absorption"),
     )
     resumed_result = resumed_workflow["absorption"]
 
-    assert resumed_result.resume_path == first_paths["absorption_h5"].resolve()
+    assert resumed_result.resume_from == first_paths["absorption_h5"].resolve()
     np.testing.assert_allclose(resumed_result.evolution.times, [0.0, 1.0, 2.0])
 
     resumed_paths = save_aie_outputs(resumed_workflow, tmp_path / "resumed")
@@ -171,7 +170,7 @@ def test_run_lvc_aie_absorption_resume_merges_prev_output(tmp_path: Path) -> Non
         np.testing.assert_allclose(data["times"][()], [0.0, 1.0, 2.0])
         np.testing.assert_allclose(data["dcf"][()][:2], first_dcf)
         np.testing.assert_allclose(data["schmidt_times"][()], [1.0, 2.0])
-        assert metadata["resume_path"].asstr()[()] == str(first_paths["absorption_h5"].resolve())
+        assert metadata["resume_from"].asstr()[()] == str(first_paths["absorption_h5"].resolve())
         ckpt = h5_file["evolution"]
         assert np.isclose(float(ckpt["data/times"][-1]), 2.0)
         assert ckpt["data/times"].size == 3
@@ -327,7 +326,7 @@ def test_resume_from_saved_file_after_crash(tmp_path: Path, monkeypatch: pytest.
         run_lvc_aie(system, ttn_config=ttn_config, **options)
 
     monkeypatch.setattr("molecular_systems.lvc.workflow.plot_aie_run", lambda *args, **kwargs: {})
-    actual = run_lvc_aie(system, ttn_config=ttn_config, **options, resume_path=tmp_path / "run" / "absorption" / "absorption.h5")["absorption"].evolution
+    actual = run_lvc_aie(system, ttn_config=ttn_config, **options, resume_from=(tmp_path / "run" / "absorption" / "absorption.h5", "absorption"))["absorption"].evolution
     np.testing.assert_allclose(actual.times, [0.0, 1.0, 2.0, 3.0])
     for label, vals in expected.measurements_by_label.items():
         np.testing.assert_allclose(actual.measurements_by_label[label], vals, atol=1e-12)
@@ -358,12 +357,12 @@ def test_run_lvc_aie_resume_from_snapshot_preserves_unified_hist(tmp_path: Path)
         temp_K=0.0,
         evolve_times_by_mode=real_time(final_time=5.0),
         schmidt_times_by_mode={"absorption": [1.0, 2.0, 3.0, 4.0, 5.0]},
-        resume_path=snapshot_path,
+        resume_from=(snapshot_path, "absorption"),
         ckpt_times_by_mode={"absorption": [4.0, 5.0]},
         output_dir=tmp_path / "resumed",
     )
     resumed_result = resumed_workflow["absorption"]
-    assert resumed_result.resume_path == snapshot_path.resolve()
+    assert resumed_result.resume_from == snapshot_path.resolve()
     np.testing.assert_allclose(resumed_result.evolution.times, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
 
     for name in ("absorption.h5", "absorption_t5.h5"):
@@ -402,23 +401,32 @@ def test_run_lvc_aie_rejects_write_times_without_output_dir(tmp_path: Path) -> N
         )
 
 
-def test_run_lvc_aie_rejects_resume_mode_mismatch(tmp_path: Path) -> None:
+def test_run_lvc_aie_resume_from_starts_later_mode_from_saved_state(tmp_path: Path) -> None:
     coeff_path = tmp_path / "bath.hdf5"
     write_methylene_blue_coeffs(coeff_path)
     system, ttn_config = methylene_blue_config()
+    options = dict(ttn_config=ttn_config, **NO_GROWTH, bath_path=coeff_path, temp_K=0.0)
+    imaginary = {"imaginary": [0.0, 0.5, 1.0]}
 
-    workflow = run_lvc_aie(system, ttn_config=ttn_config, **NO_GROWTH, bath_path=coeff_path, temp_K=0.0, evolve_times_by_mode=real_time())
-    output_paths = save_aie_outputs(workflow, tmp_path / "workflow")
+    expected = run_lvc_aie(system, **options, evolve_times_by_mode=real_time() | imaginary)
+    saved_paths = save_aie_outputs(expected, tmp_path / "workflow")
+    workflow = run_lvc_aie(system, **options, evolve_times_by_mode=real_time(final_time=3.0) | imaginary, resume_from=(saved_paths["absorption_h5"], "imaginary"))
 
-    with pytest.raises(ValueError, match="Cannot resume imaginary"):
-        run_lvc_aie(
-            system, ttn_config=ttn_config, **NO_GROWTH,
-            bath_path=coeff_path,
-            temp_K=0.0,
-            evolve_times_by_mode=real_time() | {"imaginary": [0.0, 0.5, 1.0]},
-            resume_path=output_paths["absorption_h5"],
-            resume_mode="imaginary",
-        )
+    assert set(workflow) == {"imaginary"}
+    result = workflow["imaginary"]
+    assert (result.source_mode, result.resume_from) == ("absorption", saved_paths["absorption_h5"].resolve())
+    np.testing.assert_allclose(result.evolution.times, [0.0, 0.5, 1.0])
+    for label in system.population_labels:
+        np.testing.assert_allclose(result.evolution.measurements_by_label[label], expected["imaginary"].evolution.measurements_by_label[label])
+
+    for evolve_times_by_mode, resume_from, message in (
+        (imaginary, (saved_paths["absorption_h5"], "absorption"), "must contain 'absorption' times"),
+        (real_time() | imaginary, (saved_paths["imaginary_h5"], "absorption"), "Cannot start absorption from a saved imaginary run"),
+        (imaginary, (saved_paths["absorption_h5"], "relaxation"), "resume_from mode must be one of"),
+        (imaginary, saved_paths["absorption_h5"], r"\(path, mode\) pair"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            run_lvc_aie(system, **options, evolve_times_by_mode=evolve_times_by_mode, resume_from=resume_from)
 
 
 def test_plot_aie_run_is_explicit_postprocess(tmp_path: Path) -> None:

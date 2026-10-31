@@ -61,13 +61,8 @@ def build_pulse_blocks(network: LVCNetwork) -> dict[Site, tuple[tuple[int, ...],
 def _branch(coeffs: ChainCoeffs, parent: Site, *, ttn_config: TTNConfig) -> ChainBranch:
     """Resolve chain length, physical dimensions and TNS bond prof."""
     anchor = coeffs.anchor
-    length = ttn_config.chain_max_len_by_coord.get(anchor, len(coeffs.ose_prof))
-    return ChainBranch(
-        coeffs,
-        parent,
-        fock_dims=ttn_config.fock_dims(anchor, length),
-        chi_dims=tuple(ttn_config.chi_prof_by_coord.get(anchor, ttn_config.chi_prof).dims(length)),
-    )
+    length = ttn_config.chain_max_len(anchor, len(coeffs.ose_prof))
+    return ChainBranch(coeffs, parent, fock_dims=ttn_config.fock_dims(anchor, length), chi_dims=tuple(ttn_config.chi_prof(anchor).dims(length)))
 
 
 def resolve_network(system: ElectronicSystem, bath: Bath, *, ttn_config: TTNConfig) -> LVCNetwork:
@@ -100,7 +95,7 @@ def resolve_network(system: ElectronicSystem, bath: Bath, *, ttn_config: TTNConf
         router_chi_by_site[site] = chi
         return site
 
-    top = [resolve(name, subtree, ttn_config.router_chi) for name, subtree in layout.tree.items()]
+    top = [resolve(name, subtree, ttn_config.router_chi_by_router.get("*")) for name, subtree in layout.tree.items()]
     sys_router_children[SYS_SITE] = tuple(site for site in top if site is not None) + tuple(root_members)
     parent_by_child = {child: parent for parent, members in sys_router_children.items() for child in members}
     branches = tuple(_branch(coeffs, parent_by_child[entry_sites[coeffs.anchor]], ttn_config=ttn_config) for coeffs in chains)

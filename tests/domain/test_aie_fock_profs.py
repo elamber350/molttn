@@ -8,7 +8,7 @@ from _system_helpers import CHAIN_GROWTH, D1, D2, FOCK_GROWTH, C, methylene_blue
 
 from molecular_systems import ChainGrowth, ChiProfile, ElectronicSystem, FockGrowth, TTNConfig
 from molecular_systems.bath_chains.adaptive import initial_chain_fock_dims
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
+from _molecules import METHYLENE_BLUE
 from molecular_systems.lvc.network import build_elec_ham, build_initial_tns, build_tno, resolve_network
 
 PROFS = {"D1": (3, 2), "D2": (4, 2), "D1_D2": (5, 3)}
@@ -20,12 +20,12 @@ def test_config_resolves_compact_fock_profs() -> None:
 
     assert {branch.anchor: branch.fock_dims for branch in resolve_network(system, bath, ttn_config=ttn_config).branches} == {"D1": (3, 2, 2), "D2": (4, 2, 2), "D1_D2": (5, 3, 3)}
     assert ttn_config.fock_dims("D1", 3) == (3, 2, 2)
-    assert methylene_blue_config(fock_dim_prof=(4,))[1].fock_dims("D2", 2) == (4, 4)
+    assert methylene_blue_config(fock_dim_prof_by_coord={"*": (4,)})[1].fock_dims("D2", 2) == (4, 4)
 
 
 @pytest.mark.parametrize("overrides", [{}, {"D1": (6,)}, {"D1": (6,), "D2": (4, 3)}])
-def test_shared_prof_and_partial_overrides(overrides) -> None:
-    system, ttn_config = methylene_blue_config(chain_len=3, fock_dim_prof=(5, 4), fock_dim_prof_by_coord=overrides)
+def test_wildcard_prof_and_partial_overrides(overrides) -> None:
+    system, ttn_config = methylene_blue_config(chain_len=3, fock_dim_prof_by_coord={"*": (5, 4)} | overrides)
     branches = {branch.anchor: branch.fock_dims for branch in resolve_network(system, methylene_blue_coeffs(chain_len=3), ttn_config=ttn_config).branches}
     assert branches["D1"] == ((6, 6, 6) if "D1" in overrides else (5, 4, 4))
     assert branches["D2"] == ((4, 3, 3) if "D2" in overrides else (5, 4, 4))
@@ -35,19 +35,18 @@ def test_shared_prof_and_partial_overrides(overrides) -> None:
 def test_config_normalizes_and_copies_profs() -> None:
     shared = [5, 4]
     special = [6, 3]
-    overrides = {"D1": special}
-    system, ttn_config = methylene_blue_config(fock_dim_prof=shared, fock_dim_prof_by_coord=overrides)
+    overrides = {"*": shared, "D1": special}
+    system, ttn_config = methylene_blue_config(fock_dim_prof_by_coord=overrides)
     shared.clear()
     special.clear()
     overrides.clear()
-    assert ttn_config.fock_dim_prof == (5, 4)
-    assert ttn_config.fock_dim_prof_by_coord == {"D1": (6, 3)}
+    assert ttn_config.fock_dim_prof_by_coord == {"*": (5, 4), "D1": (6, 3)}
 
 
 def test_config_resolves_default_and_per_chain_chi_prof_by_chain() -> None:
     default = ChiProfile(chi_max=4, chi_min=2, center=0.2, sharpness=5.0)
     special = ChiProfile(chi_max=5, chi_min=3, center=0.1, sharpness=7.0)
-    system, ttn_config = methylene_blue_config(chi_prof=default, chi_prof_by_coord={"D1_D2": special})
+    system, ttn_config = methylene_blue_config(chi_prof_by_coord={"*": default, "D1_D2": special})
     branches = resolve_network(system, methylene_blue_coeffs(), ttn_config=ttn_config).branches
     expected = {"D1": default, "D2": default, "D1_D2": special}
     assert {branch.anchor: branch.chi_dims for branch in branches} == {branch.anchor: tuple(expected[branch.anchor].dims(len(branch.sites))) for branch in branches}
@@ -99,7 +98,7 @@ def test_config_rejects_missing_and_invalid_fields() -> None:
     with pytest.raises(ValueError, match="energies must contain 2 entries"):
         system_config(system=METHYLENE_BLUE, energies=(0.1,))
     with pytest.raises(ValueError, match="Bond profs must be ChiProfile"):
-        methylene_blue_config(chi_prof=None)
+        methylene_blue_config(chi_prof_by_coord={"*": None})
     for prof in (2, ()):
         with pytest.raises(ValueError, match="must be a non-empty list/tuple"):
             methylene_blue_config(fock_dim_prof_by_coord=PROFS | {"D1": prof})
@@ -162,16 +161,31 @@ def test_fock_prof_overrides_reject_unknown_coords():
 
 
 @pytest.mark.parametrize("prof", [None, 2, (), [], (0,), (-1,), (True,), (2.5,)])
-@pytest.mark.parametrize("field", ["fock_dim_prof", "fock_dim_prof_by_coord"])
-def test_fock_profs_reject_invalid_shared_and_override_vals(field, prof):
-    value = prof if field == "fock_dim_prof" else {"D1": prof}
-    with pytest.raises(TypeError if prof == (True,) else ValueError, match=field):
-        methylene_blue_config(**{field: value})
+@pytest.mark.parametrize("key", ["*", "D1"])
+def test_fock_profs_reject_invalid_wildcard_and_override_vals(key, prof):
+    with pytest.raises(TypeError if prof == (True,) else ValueError, match="fock_dim_prof_by_coord"):
+        methylene_blue_config(fock_dim_prof_by_coord={"*": (2,), key: prof})
 
 
-def test_shared_prof_cannot_exceed_chain_length():
-    system, ttn_config = methylene_blue_config(chain_len=2, fock_dim_prof=(5, 4, 3))
-    with pytest.raises(ValueError, match="has length 3 > chain_len=2"):
+@pytest.mark.parametrize("field", ["fock_dim_prof_by_coord", "chi_prof_by_coord"])
+def test_profs_must_cover_every_coord(field):
+    value = {"D1": (2,)} if field == "fock_dim_prof_by_coord" else {"D1": ChiProfile(2, 2, 0.0, 6.0)}
+    system, ttn_config = methylene_blue_config(**{field: value})
+    with pytest.raises(ValueError, match=f"{field} must set '\\*' or cover these coordinates: \\['D2', 'D1_D2'\\]"):
+        resolve_network(system, methylene_blue_coeffs(), ttn_config=ttn_config)
+
+
+def test_chain_max_len_wildcard_and_overrides():
+    system, ttn_config = methylene_blue_config(chain_max_len_by_coord={"*": 3, "D1_D2": 2}, fock_dim_prof_by_coord={"*": (1,)})
+    branches = resolve_network(system, methylene_blue_coeffs(chain_len=4), ttn_config=ttn_config).branches
+    assert {branch.anchor: len(branch.sites) for branch in branches} == {"D1": 3, "D2": 3, "D1_D2": 2}
+    assert ttn_config.chain_max_len("D1", 4) == 3
+    assert replace(ttn_config, chain_max_len_by_coord={"D1": 2}).chain_max_len("D2", 4) == 4
+
+
+def test_wildcard_prof_cannot_exceed_chain_length():
+    system, ttn_config = methylene_blue_config(chain_len=2, fock_dim_prof_by_coord={"*": (5, 4, 3)})
+    with pytest.raises(ValueError, match="fock_dim_prof_by_coord\\['\\*'\\] has length 3 > chain_len=2"):
         resolve_network(system, methylene_blue_coeffs(chain_len=2), ttn_config=ttn_config).branches
 
 

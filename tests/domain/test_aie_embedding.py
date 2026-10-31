@@ -10,7 +10,7 @@ from treetn.networks.embedding import _cap_chi
 
 def test_aie_embedding_chi_are_limited_by_root_and_chain_cut_dims() -> None:
     system, ttn_config = methylene_blue_config(
-        chi_prof=ChiProfile(chi_max=999, chi_min=999, center=0.0, sharpness=6.0),
+        chi_prof_by_coord={"*": ChiProfile(chi_max=999, chi_min=999, center=0.0, sharpness=6.0)},
         chain_max_len_by_coord={"D1": 3, "D2": 2, "D1_D2": 2},
         fock_dim_prof_by_coord={"D1": (5, 2), "D2": (4, 3), "D1_D2": (6, 2)},
     )
@@ -35,7 +35,7 @@ def test_aie_embedding_chi_are_limited_by_root_and_chain_cut_dims() -> None:
 def test_aie_branch_prof_requested_chi_match_expected_embedded_shapes() -> None:
     system, ttn_config = methylene_blue_config(
         chain_len=3,
-        chi_prof=ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0),
+        chi_prof_by_coord={"*": ChiProfile(chi_max=3, chi_min=2, center=0.0, sharpness=6.0)},
         fock_dim_prof_by_coord={"D1": (3, 3), "D2": (3, 2), "D1_D2": (3, 2)},
     )
     bath = methylene_blue_coeffs(chain_len=3)

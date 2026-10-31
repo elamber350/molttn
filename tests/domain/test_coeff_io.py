@@ -12,7 +12,7 @@ h5py = pytest.importorskip("h5py")
 from _system_helpers import methylene_blue_coeffs
 
 from chain_mapping import Bath, ChainCoeffs, load_bath, save_bath
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN_BLOCKS
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN_BLOCKS
 
 
 def _porphin_coeffs() -> Bath:

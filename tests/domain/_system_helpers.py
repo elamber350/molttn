@@ -7,7 +7,7 @@ import numpy as np
 
 from chain_mapping import Bath, ChainCoeffs, save_bath
 from molecular_systems import ChainGrowth, ChiProfile, ElectronicSystem, FockGrowth, RouterLayout, TTNConfig
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN, PORPHIN_LAYOUTS
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, PORPHIN, PORPHIN_LAYOUTS
 
 # Site-name prefixes of the methylene blue bath chains.
 D1, D2, C = (f"bath_{coord}" for coord in METHYLENE_BLUE.coords)
@@ -45,10 +45,10 @@ def system_config(*, system, energies, **overrides) -> tuple[ElectronicSystem, T
         energies=energies,
         couplings=(0.0,) * len(system.coupling_pairs),
         dipoles=(1.0,) * len(system.states), energy_ref=None,
-        router_layout=PORPHIN_LAYOUTS["binary"] if system.name == PORPHIN.name else RouterLayout(), router_chi=None, router_chi_by_router={},
+        router_layout=PORPHIN_LAYOUTS["binary"] if system.name == PORPHIN.name else RouterLayout(), router_chi_by_router={},
         chain_max_len_by_coord={},
-        fock_dim_prof=(4,), fock_dim_prof_by_coord={},
-        chi_prof=ChiProfile(8, 2, 0.5, 5.0), chi_prof_by_coord={},
+        fock_dim_prof_by_coord={"*": (4,)},
+        chi_prof_by_coord={"*": ChiProfile(8, 2, 0.5, 5.0)},
     )
     kwargs.update(overrides)
     system = replace(system, **{name: kwargs.pop(name) for name in ("energies", "couplings", "dipoles", "energy_ref")})
@@ -63,8 +63,8 @@ def methylene_blue_config(*, chain_len: int = 1, **overrides) -> tuple[Electroni
         couplings=(0.01,),
         dipoles=(0.1, 0.2),
         chain_max_len_by_coord=dict.fromkeys(METHYLENE_BLUE.coords, chain_len),
-        fock_dim_prof=(2,),
-        chi_prof=ChiProfile(chi_max=2, chi_min=2, center=0.0, sharpness=6.0),
+        fock_dim_prof_by_coord={"*": (2,)},
+        chi_prof_by_coord={"*": ChiProfile(chi_max=2, chi_min=2, center=0.0, sharpness=6.0)},
     )
     kwargs.update(overrides)
     return system_config(**kwargs)

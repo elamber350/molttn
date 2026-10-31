@@ -3,13 +3,15 @@
 from pathlib import Path
 
 from chain_mapping import BathConfig, generate_bath, load_sd_mat
-from molecular_systems.lvc.molecules import PORPHIN as SYSTEM
-from molecular_systems.lvc.molecules import PORPHIN_BLOCKS as BLOCKS
+
+COORDS = ("Qx", "Qy", "Bx", "By", "Qx_Qy", "Qx_Bx", "Qx_By", "Qy_Bx", "Qy_By", "Bx_By")
+# D2h: only same irrep (Ag or B1g) coordinates correlate
+BLOCKS = (("Qx", "Qy", "Bx", "By", "Qx_Bx", "Qy_By"), ("Qx_Qy", "Bx_By", "Qx_By", "Qy_Bx"))
 
 
 def main():
     directory = Path(__file__).resolve().parent
-    sd_mat = load_sd_mat(directory / "sd_mat.h5").in_order(SYSTEM.coords) # every coordinate needs an auto SD (omitted cross SDs are zero)
+    sd_mat = load_sd_mat(directory / "sd_mat.h5").in_order(COORDS) # every coordinate needs an auto SD (omitted cross SDs are zero)
     therm_freq_window_cm1_by_coord = {
         "Qx": (-800.0, 2500.0), "Qy": (-800.0, 3000.0), "Bx": (-800.0, 2000.0), "By": (-800.0, 2300.0),
         "Qx_Qy": (-700.0, 2800.0), "Qx_Bx": (-500.0, 2000.0), "Qx_By": (-500.0, 2000.0),

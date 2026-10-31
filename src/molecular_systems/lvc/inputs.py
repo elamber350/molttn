@@ -35,15 +35,15 @@ class AIEInputs:
     bath_path: Path
 
 
-def _check_resume(resume: AIEResumeData, system: ElectronicSystem, resume_mode: str) -> None:
-    """Reject a saved run from another model, mode, dipoles or energy reference, or with an inconsistent TNS and TNO."""
+def _check_resume(resume: AIEResumeData, system: ElectronicSystem) -> None:
+    """Reject a saved run without a mode, from another model, dipoles or energy reference, or with an inconsistent TNS and TNO."""
     metadata = resume.metadata
+    if "run_mode" not in metadata:
+        raise ValueError("Saved run metadata is missing run_mode.")
     if not np.array_equal(metadata["dipoles"], system.dipoles):
         raise ValueError("Resume dipoles differ from the configuration.")
     if "model" in metadata and str(metadata["model"]) != system.name:
         raise ValueError(f"Cannot resume {system.name} run from a checkpoint with model={str(metadata['model'])!r}.")
-    if "run_mode" in metadata and str(metadata["run_mode"]) != resume_mode:
-        raise ValueError(f"Cannot resume {resume_mode} from a checkpoint with run_mode={str(metadata['run_mode'])!r}.")
     if not np.isclose(float(metadata["energy_ref"]), system.frame_energy, rtol=0.0, atol=1e-14):
         raise ValueError("Resume energy reference differs from the configuration.")
     validate_tns_tno_compatibility(resume.evolution.latest_tns, resume.evolution.tno)
@@ -69,15 +69,14 @@ def build_aie_inputs(
     chain_growth: ChainGrowth | None,
     fock_growth: FockGrowth | None,
     pulse: GaussianPulse | None,
-    resume_path: str | Path | None,
-    resume_mode: str,
+    resume_from: str | Path | None,
 ) -> AIEInputs:
     """Load the bath and optional resume file, then build the TNS, TNO, observables, bond dimensions and hooks."""
     bath_path = Path(bath_path).expanduser().resolve()
     bath = load_bath(bath_path, temp_K=temp_K)
-    resume = load_aie_resume_data(resume_path) if resume_path is not None else None
+    resume = load_aie_resume_data(resume_from) if resume_from is not None else None
     if resume is not None:
-        _check_resume(resume, system, resume_mode)
+        _check_resume(resume, system)
     net = network.resolve_network(system, bath, ttn_config=ttn_config)
     branches = net.branches
     phys_dim_by_site = None

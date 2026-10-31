@@ -19,7 +19,7 @@ pick_python() {
   fi
   if command -v conda >/dev/null 2>&1; then
     local env_python
-    env_python="$(conda run -n moltn-cpu python -c 'import sys; print(sys.executable)' 2>/dev/null || true)"
+    env_python="$(conda run -n molttn-cpu python -c 'import sys; print(sys.executable)' 2>/dev/null || true)"
     if [[ -n "$env_python" && -x "$env_python" ]]; then
       echo "$env_python"
       return

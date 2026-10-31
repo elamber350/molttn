@@ -9,7 +9,7 @@ from chain_mapping import Bath, BathConfig, ChainCoeffs, SDMatrix, generate_bath
 from chain_mapping.chain_coeffs.correlated import build_correlated_chains, factor_sd_matrix
 from chain_mapping.chain_coeffs.workflow import correlation_mask
 from molecular_systems import ChiProfile, RouterLayout, build_initial_tns, build_tno, run_lvc_aie
-from molecular_systems.lvc.molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, METHYLENE_BLUE_LAYOUTS, PORPHIN, PORPHIN_BLOCKS, PORPHIN_LAYOUTS
+from _molecules import METHYLENE_BLUE, METHYLENE_BLUE_BLOCKS, METHYLENE_BLUE_LAYOUTS, PORPHIN, PORPHIN_BLOCKS, PORPHIN_LAYOUTS
 from molecular_systems.lvc.network import build_requested_chi, resolve_network
 from tests._dense_reference import hermitian_exponential
 from tests._dense_tree_helpers import dense_matrix_from_tno, dense_state_from_tns
@@ -103,7 +103,7 @@ def test_symmetry_projection_and_shapes_match_design():
     assert np.count_nonzero(np.triu(correlation_mask(PORPHIN.coords, PORPHIN_BLOCKS), 1)) == 21
     assert np.count_nonzero(np.triu(correlation_mask(METHYLENE_BLUE.coords, METHYLENE_BLUE_BLOCKS), 1)) == 1
     system, ttn_config = system_config(
-        router_chi=8, system=PORPHIN, energies=(1, 2, 3, 4), fock_dim_prof=(2,), router_layout=PORPHIN_LAYOUTS["grouped"]
+        router_chi_by_router={"*": 8}, system=PORPHIN, energies=(1, 2, 3, 4), fock_dim_prof_by_coord={"*": (2,)}, router_layout=PORPHIN_LAYOUTS["grouped"]
     )
     tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     assert tno.site_tensors["system"].shape == (1, 12, 6, 9, 5, 5)
@@ -194,7 +194,7 @@ def test_tree_tno_matches_independent_ham_in_every_layout(name):
     bath = make()
     for layout in LAYOUTS[name].values():
         system, ttn_config = system_config(
-            router_chi=8, system=MODELS[name], fock_dim_prof=(2,), router_layout=layout, **parameters
+            router_chi_by_router={"*": 8}, system=MODELS[name], fock_dim_prof_by_coord={"*": (2,)}, router_layout=layout, **parameters
         )
         tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
         actual = dense_matrix_from_tno(tno)
@@ -206,7 +206,7 @@ def test_tree_tno_matches_independent_ham_in_every_layout(name):
 
 def test_methylene_blue_layouts_place_tuning_chains():
     bath = _small_methylene_blue_coeffs()
-    system, ttn_config = system_config(router_chi=8, system=METHYLENE_BLUE, energies=(0.1, 0.2))
+    system, ttn_config = system_config(router_chi_by_router={"*": 8}, system=METHYLENE_BLUE, energies=(0.1, 0.2))
     flat = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     tuning = build_tno(resolve_network(system, bath, ttn_config=replace(ttn_config, router_layout=METHYLENE_BLUE_LAYOUTS["tuning"])))
     assert flat.topology.children_of("system") == ("bath_D1_0", "bath_D2_0", "bath_D1_D2_0")
@@ -222,7 +222,7 @@ def test_unrestricted_chain_routes_all_sources_in_custom_layouts(molecule, layou
     energies = tuple(0.1 * (i + 1) for i in range(len(molecule.states)))
     for placement in routers:
         layout = RouterLayout({placement: (molecule.coords[0],)})
-        system, ttn_config = system_config(router_chi=8, system=molecule, energies=energies, fock_dim_prof=(3,), router_layout=layout)
+        system, ttn_config = system_config(router_chi_by_router={"*": 8}, system=molecule, energies=energies, fock_dim_prof_by_coord={"*": (3,)}, router_layout=layout)
         tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
         np.testing.assert_allclose(dense_matrix_from_tno(tno), _reference_ham(system, bath, tno, ttn_config=ttn_config), atol=1e-14)
         assert tno.topology.children_of("system") == (f"router_{placement}",)
@@ -235,10 +235,8 @@ def test_binary_router_grouping_bonds_and_dense_ham():
     system, ttn_config = system_config(
         system=PORPHIN,
         energies=(0.1, 0.12, 0.2, 0.22),
-        fock_dim_prof=(1,),
-        fock_dim_prof_by_coord={coord: (2,) for coord in ("Qx", "Qy", "Qx_Bx", "Qy_By")},
-        router_chi=3,
-        router_chi_by_router={"qb_ag": 4},
+        fock_dim_prof_by_coord={"*": (1,)} | {coord: (2,) for coord in ("Qx", "Qy", "Qx_Bx", "Qy_By")},
+        router_chi_by_router={"*": 3, "qb_ag": 4},
     )
     binary = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     expected = {
@@ -265,14 +263,14 @@ def test_binary_router_grouping_bonds_and_dense_ham():
         return tensor.transpose(order + [axis + len(sites) for axis in order]).reshape(int(np.prod(sizes)), -1)
 
     # Flat is skipped: its 10-leg system tensor makes the dense contraction take ~15 min.
-    grouped = build_tno(resolve_network(system, bath, ttn_config=replace(ttn_config, router_layout=PORPHIN_LAYOUTS["grouped"], router_chi_by_router={})))
+    grouped = build_tno(resolve_network(system, bath, ttn_config=replace(ttn_config, router_layout=PORPHIN_LAYOUTS["grouped"], router_chi_by_router={"*": 3})))
     np.testing.assert_allclose(ordered_matrix(binary), ordered_matrix(grouped), atol=1e-14)
     np.testing.assert_allclose(dense_matrix_from_tno(binary), _reference_ham(system, bath, binary, ttn_config=ttn_config), atol=1e-14)
 
 
 def test_custom_layout_preserves_all_declared_children():
     bath = _coeffs(PORPHIN, PORPHIN_BLOCKS, n_coeffs=1)
-    system, ttn_config = system_config(router_chi=8, system=PORPHIN, energies=(1, 2, 3, 4), router_layout=RouterLayout({"q": PORPHIN.coords}))
+    system, ttn_config = system_config(router_chi_by_router={"*": 8}, system=PORPHIN, energies=(1, 2, 3, 4), router_layout=RouterLayout({"q": PORPHIN.coords}))
     tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     assert tno.topology.children_of("system") == ("router_q",)
     assert tno.topology.children_of("router_q") == tuple(f"bath_{coord}_0" for coord in PORPHIN.coords)
@@ -293,7 +291,7 @@ def test_hdf5_stores_empty_channel_lists_and_rejects_anchor_sources(tmp_path):
 def test_empty_baths_and_all_aie_phases(molecule, tmp_path):
     bath = Bath(())
     system, ttn_config = system_config(
-        router_chi=8, system=molecule, energies=tuple(0.1 * (i + 1) for i in range(len(molecule.states)))
+        router_chi_by_router={"*": 8}, system=molecule, energies=tuple(0.1 * (i + 1) for i in range(len(molecule.states)))
     )
     dim = len(system.states) + 1
     assert build_tno(resolve_network(system, bath, ttn_config=ttn_config)).site_tensors["system"].shape == (1, dim, dim)
@@ -311,15 +309,15 @@ def test_invalid_sources_and_configuration_fail_early():
         Bath((ChainCoeffs("Qx", [1], [1], ([1],), lrc_coords=("Qx_Qy",), temp_K=0.0),), correlation_blocks=PORPHIN_BLOCKS)
     with pytest.raises(ValueError, match="only 2 coefficients"):
         system, ttn_config = system_config(
-            router_chi=8, system=PORPHIN, energies=(1, 2, 3, 4), chain_max_len_by_coord={"Qx": 3}
+            router_chi_by_router={"*": 8}, system=PORPHIN, energies=(1, 2, 3, 4), chain_max_len_by_coord={"Qx": 3}
         )
         build_tno(resolve_network(system, _small_coeffs(), ttn_config=ttn_config))
     with pytest.raises(ValueError, match="are not methylene_blue coordinates"):
-        system, ttn_config = system_config(router_chi=8, system=METHYLENE_BLUE, energies=(1, 2))
+        system, ttn_config = system_config(router_chi_by_router={"*": 8}, system=METHYLENE_BLUE, energies=(1, 2))
         build_tno(resolve_network(system, _small_coeffs(), ttn_config=ttn_config))
     with pytest.raises(ValueError, match="must name routers"):
         system, ttn_config = system_config(
-            router_chi=8, system=PORPHIN, energies=(1, 2, 3, 4), router_chi_by_router={"unknown": 2}
+            system=PORPHIN, energies=(1, 2, 3, 4), router_chi_by_router={"*": 8, "unknown": 2}
         )
         build_tno(resolve_network(system, _small_coeffs(), ttn_config=ttn_config))
     with pytest.raises(ValueError, match="Unknown coordinates"):
@@ -332,7 +330,7 @@ def test_invalid_sources_and_configuration_fail_early():
 def test_chain_order_does_not_change_hamiltonian():
     bath = _small_methylene_blue_coeffs()
     reordered = replace(bath, chains=bath.chains[::-1])
-    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), fock_dim_prof=(2,))
+    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), fock_dim_prof_by_coord={"*": (2,)})
     original = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     actual = build_tno(resolve_network(system, reordered, ttn_config=ttn_config))
     np.testing.assert_allclose(dense_matrix_from_tno(actual), dense_matrix_from_tno(original))
@@ -340,10 +338,10 @@ def test_chain_order_does_not_change_hamiltonian():
 
 def test_router_dimensions_must_be_explicit_and_can_inherit():
     parameters = dict(system=PORPHIN, energies=(0.1, 0.2, 0.3, 0.4))
-    with pytest.raises(ValueError, match="Specify router_chi"):
+    with pytest.raises(ValueError, match="router_chi_by_router must set"):
         system, ttn_config = system_config(**parameters)
         build_tno(resolve_network(system, _small_coeffs(), ttn_config=ttn_config))
-    with pytest.raises(ValueError, match="Specify router_chi"):
+    with pytest.raises(ValueError, match="router_chi_by_router must set"):
         system, ttn_config = system_config(**parameters, router_chi_by_router={"q": 3})
         build_tno(resolve_network(system, _small_coeffs(), ttn_config=ttn_config))
     system, ttn_config = system_config(**parameters, router_chi_by_router={"q": 3, "qb": 4, "b": 5})
@@ -352,14 +350,19 @@ def test_router_dimensions_must_be_explicit_and_can_inherit():
     assert dims[("router_q", "router_q_tuning")] == 3
     assert dims[("system", "router_qb")] == 4
     assert dims[("system", "router_b")] == 5
+    system, ttn_config = system_config(**parameters, router_chi_by_router={"*": 2, "q": 3, "b_tuning": 4})
+    dims = build_requested_chi(resolve_network(system, _coeffs(PORPHIN, PORPHIN_BLOCKS, n_coeffs=1), ttn_config=ttn_config))
+    assert dims[("router_q", "router_q_tuning")] == 3
+    assert dims[("system", "router_b")] == 2
+    assert dims[("router_b", "router_b_tuning")] == 4
     _, flat_ttn = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2))
-    assert flat_ttn.router_chi is None
+    assert flat_ttn.router_chi_by_router == {}
 
 
 @pytest.mark.parametrize("value", [0, -1, 1.5])
 def test_router_dimensions_still_require_positive_integers(value):
     with pytest.raises(ValueError):
-        system_config(system=PORPHIN, energies=(0.1, 0.2, 0.3, 0.4), router_chi=value)
+        system_config(system=PORPHIN, energies=(0.1, 0.2, 0.3, 0.4), router_chi_by_router={"*": value})
 
 
 def test_mixed_router_children_preserve_order_and_ham():
@@ -367,7 +370,7 @@ def test_mixed_router_children_preserve_order_and_ham():
         "tuning": ("D2", {"d1": ("D1",)}),
     })
     bath = _small_methylene_blue_coeffs()
-    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), router_chi=3, fock_dim_prof=(2,), router_layout=layout)
+    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), router_chi_by_router={"*": 3}, fock_dim_prof_by_coord={"*": (2,)}, router_layout=layout)
     tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
     assert tno.topology.children_of("system") == ("router_tuning", "bath_D1_D2_0")
     assert tno.topology.children_of("router_tuning") == ("bath_D2_0", "router_d1")
@@ -390,7 +393,7 @@ def test_router_layout_rejects_ambiguous_or_invalid_children(tree, message):
 
 def test_mixed_layout_rejects_unknown_chain_anchors():
     layout = RouterLayout({"tuning": ({"d1": ("D1",)}, "unknown")})
-    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), router_chi=3, router_layout=layout)
+    system, ttn_config = system_config(system=METHYLENE_BLUE, energies=(0.1, 0.2), router_chi_by_router={"*": 3}, router_layout=layout)
     with pytest.raises(ValueError, match="Unknown coordinates in router_layout"):
         resolve_network(system, _small_methylene_blue_coeffs(), ttn_config=ttn_config)
 
@@ -403,7 +406,7 @@ def test_correlation_blocks_must_partition_coords(blocks):
 
 def test_correlation_blocks_allow_user_specified_mean_couplings():
     system, ttn_config = system_config(
-        router_chi=8, system=PORPHIN,
+        router_chi_by_router={"*": 8}, system=PORPHIN,
         energies=(1, 2, 3, 4), couplings=(0.37, 0, 0, 0, 0, 0), energy_ref=0.0,
     )
     bath = Bath((), correlation_blocks=PORPHIN_BLOCKS)
@@ -455,7 +458,7 @@ def test_aie_dynamics_outputs_and_resume_match_exact_small_model(name, tmp_path)
     bath = make()
     path = save_bath(bath, tmp_path / "coeffs.h5")
     system, ttn_config = system_config(
-        system=MODELS[name], router_chi=8, fock_dim_prof=(2,), chi_prof=ChiProfile(8, 8, 0.5, 5), **parameters,
+        system=MODELS[name], router_chi_by_router={"*": 8}, fock_dim_prof_by_coord={"*": (2,)}, chi_prof_by_coord={"*": ChiProfile(8, 8, 0.5, 5)}, **parameters,
     )
     times = np.linspace(0.0, 0.04, 3)
     tno = build_tno(resolve_network(system, bath, ttn_config=ttn_config))
@@ -484,7 +487,7 @@ def test_aie_dynamics_outputs_and_resume_match_exact_small_model(name, tmp_path)
     for i, (state, dipole) in enumerate(zip(system.states, system.dipoles, strict=True), start=1):
         expected = dipole * rho[i, 0] * np.exp(-1j * system.frame_energy * times[-1])
         np.testing.assert_allclose(run.evolution.measurements_by_label[f"dcf_{state}"][-1], expected, atol=3e-7)
-    resumed = run_lvc_aie(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": np.linspace(0, 0.06, 4)}, resume_path=tmp_path / "run" / "absorption" / "absorption.h5")["absorption"]
+    resumed = run_lvc_aie(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": np.linspace(0, 0.06, 4)}, resume_from=(tmp_path / "run" / "absorption" / "absorption.h5", "absorption"))["absorption"]
     np.testing.assert_allclose(dense_state_from_tns(resumed.evolution.latest_tns), hermitian_exponential(h, -1j * 0.06) @ initial, atol=5e-7)
     with pytest.raises(ValueError, match="Resume dipoles"):
         run_lvc_aie(
@@ -492,5 +495,5 @@ def test_aie_dynamics_outputs_and_resume_match_exact_small_model(name, tmp_path)
             ttn_config=ttn_config,
             **options,
             evolve_times_by_mode={"absorption": [0, 0.08]},
-            resume_path=tmp_path / "run" / "absorption" / "absorption.h5",
+            resume_from=(tmp_path / "run" / "absorption" / "absorption.h5", "absorption"),
         )

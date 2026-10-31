@@ -8,7 +8,7 @@ from test_adaptive_fock import _molecular_problem
 
 from molecular_systems import plot_aie_run
 from molecular_systems.lvc import GaussianPulse, save_aie_outputs
-from molecular_systems.lvc.molecules import METHYLENE_BLUE
+from _molecules import METHYLENE_BLUE
 from tests._dense_reference import hermitian_exponential
 from tests._dense_tree_helpers import dense_matrix_from_tno, dense_state_from_tns
 from treetn import TreeTNO, TreeTNS
@@ -41,7 +41,7 @@ def test_invalid_pulse_parameters(parameter, value):
 def _problem(model_name, tmp_path, *, fixed=False):
     runner, (system, ttn_config), path = _molecular_problem(model_name, tmp_path)
     if fixed:
-        ttn_config = replace(ttn_config, fock_dim_prof=(1,), fock_dim_prof_by_coord={})
+        ttn_config = replace(ttn_config, fock_dim_prof_by_coord={"*": (1,)})
     return runner, (system, ttn_config), dict(bath_path=path, temp_K=0, backend="numpy", **NO_GROWTH)
 
 
@@ -64,7 +64,7 @@ def test_checkpoint_inside_pulse_matches_uninterrupted_run_and_recovers_paramete
         checkpoint = tmp_path / "checkpoints" / mode / f"{mode}_t0.06.h5"
         with h5py.File(checkpoint) as saved:
             assert saved["metadata/pulse_center"][()] == pulse.center
-        continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={mode: times}, resume_path=checkpoint, resume_mode=mode)
+        continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={mode: times}, resume_from=(checkpoint, mode))
         expected, actual = full[mode].evolution, continued[mode].evolution
         assert actual.latest_tns.phys_dim_by_site == expected.latest_tns.phys_dim_by_site
         for label, vals in expected.measurements_by_label.items():
@@ -83,14 +83,14 @@ def test_resume_rejects_changed_pulse_and_elec_ham(tmp_path):
     result = runner(system, ttn_config=ttn_config, **options, pulse=pulse, evolve_times_by_mode={"absorption": [0, 0.03]})
     path = save_aie_outputs(result, tmp_path / "saved")["absorption_h5"]
     with pytest.raises(ValueError, match="Pulse parameters differ"):
-        runner(system, ttn_config=ttn_config, **options, pulse=replace(pulse, center=0.06), evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_path=path)
+        runner(system, ttn_config=ttn_config, **options, pulse=replace(pulse, center=0.06), evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_from=(path, "absorption"))
     with pytest.raises(ValueError, match="energy reference differs"):
         runner(
             system=replace(system, energies=(system.energies[0] + 0.1, *system.energies[1:])),
             ttn_config=ttn_config,
             **options,
             evolve_times_by_mode={"absorption": [0, 0.03, 0.06]},
-            resume_path=path,
+            resume_from=(path, "absorption"),
         )
     with h5py.File(path, "r+") as saved:
         dataset = next(dataset for dataset in saved["evolution/tno/site_tensors"].values() if dataset.attrs["site"] == "system")
@@ -98,7 +98,7 @@ def test_resume_rejects_changed_pulse_and_elec_ham(tmp_path):
         tensor[0, 0, 0, 0, 0, 0] += 0.1
         dataset[...] = tensor
     with pytest.raises(ValueError, match="electronic Hamiltonian"):
-        runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_path=path)
+        runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_from=(path, "absorption"))
 
 
 @pytest.mark.parametrize("model_name", MODELS)
@@ -146,7 +146,7 @@ def test_legacy_driven_dcfs_are_ignored_by_plotting_and_resume(tmp_path, dcf_lab
             saved["evolution/data"][label] = np.zeros(2, dtype=complex)
     assert "spectrum_png" not in plot_aie_run(path, METHYLENE_BLUE)
     assert not (path.parent / "spectrum.png").exists()
-    continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_path=path)["absorption"].evolution
+    continued = runner(system, ttn_config=ttn_config, **options, evolve_times_by_mode={"absorption": [0, 0.03, 0.06]}, resume_from=(path, "absorption"))["absorption"].evolution
     assert continued.measurements_by_label.keys() == full.measurements_by_label.keys()
     for label, expected in full.measurements_by_label.items():
         np.testing.assert_allclose(continued.measurements_by_label[label], expected, atol=2e-10)

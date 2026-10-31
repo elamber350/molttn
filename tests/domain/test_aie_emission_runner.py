@@ -176,14 +176,13 @@ def test_run_lvc_aie_resumes_imaginary_mode_without_absorption_output(tmp_path: 
         temp_K=0.0,
         evolve_times_by_mode=real_time(final_time=1.0) | _imaginary_time(dt=0.5, final_time=2.0),
         schmidt_times_by_mode={"imaginary": [0.5, 1.0, 1.5, 2.0]},
-        resume_path=first_paths["imaginary_h5"],
-        resume_mode="imaginary",
+        resume_from=(first_paths["imaginary_h5"], "imaginary"),
     )
 
     assert "absorption" not in resumed_workflow
     assert "emission" not in resumed_workflow
     assert "imaginary" in resumed_workflow
-    assert resumed_workflow["imaginary"].resume_path == first_paths["imaginary_h5"].resolve()
+    assert resumed_workflow["imaginary"].resume_from == first_paths["imaginary_h5"].resolve()
     assert resumed_workflow["imaginary"].source_mode == "absorption"
     np.testing.assert_allclose(resumed_workflow["imaginary"].evolution.times, [0.0, 0.5, 1.0, 1.5, 2.0])
 
@@ -193,7 +192,7 @@ def test_run_lvc_aie_resumes_imaginary_mode_without_absorption_output(tmp_path: 
     with h5py.File(resumed_paths["imaginary_h5"], "r") as h5_file:
         np.testing.assert_allclose(h5_file["evolution/data"]["times"][()], [0.0, 0.5, 1.0, 1.5, 2.0])
         np.testing.assert_allclose(h5_file["evolution/data"]["schmidt_times"][()], [0.5, 1.0, 1.5, 2.0])
-        assert h5_file["metadata"]["resume_path"].asstr()[()] == str(first_paths["imaginary_h5"].resolve())
+        assert h5_file["metadata"]["resume_from"].asstr()[()] == str(first_paths["imaginary_h5"].resolve())
 
 
 def test_run_lvc_aie_resumes_emission_mode_without_replaying_prior_modes(tmp_path: Path) -> None:
@@ -218,14 +217,13 @@ def test_run_lvc_aie_resumes_emission_mode_without_replaying_prior_modes(tmp_pat
             real_time(final_time=1.0) | _imaginary_time(final_time=1.0) | real_time("emission", final_time=2.0)
         ),
         schmidt_times_by_mode={"emission": [1.0, 2.0]},
-        resume_path=first_paths["emission_h5"],
-        resume_mode="emission",
+        resume_from=(first_paths["emission_h5"], "emission"),
     )
 
     assert "absorption" not in resumed_workflow
     assert "imaginary" not in resumed_workflow
     assert "emission" in resumed_workflow
-    assert resumed_workflow["emission"].resume_path == first_paths["emission_h5"].resolve()
+    assert resumed_workflow["emission"].resume_from == first_paths["emission_h5"].resolve()
     assert resumed_workflow["emission"].source_mode == "absorption"
     np.testing.assert_allclose(resumed_workflow["emission"].evolution.times, [0.0, 1.0, 2.0])
 
@@ -298,7 +296,7 @@ def test_run_lvc_aie_reuses_shared_setup_for_imaginary_workflow(tmp_path: Path, 
 
     assert calls == {"requested_chi_by_bond": 1, "bath": 1, "operators": 1}
     assert workflow["absorption"].config["energies"] == system.energies
-    assert workflow["absorption"].config["fock_dim_prof"] == ttn_config.fock_dim_prof
+    assert workflow["absorption"].config["fock_dim_prof_by_coord"] == ttn_config.fock_dim_prof_by_coord
     np.testing.assert_allclose(workflow["absorption"].evolution.times, absorption["absorption"])
     assert "imaginary" in workflow
     assert workflow["imaginary"].config is workflow["absorption"].config

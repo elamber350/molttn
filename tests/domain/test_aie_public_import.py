@@ -12,23 +12,17 @@ def test_packages_expose_their_own_api() -> None:
     import molecular_systems
     import molecular_systems.lvc.plotting as lvc_plotting
     from molecular_systems import lvc
-    from molecular_systems.lvc import molecules
     from molecular_systems.lvc.system import ElectronicSystem
 
     assert molecular_systems.ElectronicSystem is ElectronicSystem
     for name in lvc.__all__:
         assert getattr(lvc, name) is getattr(molecular_systems, name)
-    for name in ("METHYLENE_BLUE", "PORPHIN", "TOY_MODEL"):
-        assert not hasattr(molecular_systems, name)
     assert not hasattr(chain_mapping, "CorrelatedModel")
-    for name in ("ElectronicSystem", "RouterLayout", "METHYLENE_BLUE", "PORPHIN", "TOY_MODEL"):
+    for name in ("ElectronicSystem", "RouterLayout"):
         assert not hasattr(chain_mapping, name)
     for package in (chain_mapping, molecular_systems):
         assert not hasattr(package, "MONOMER")
         assert not hasattr(package, "FIVE_STATE")
-    assert molecules.TOY_MODEL.name == "toy_model"
-    assert molecules.METHYLENE_BLUE.name == "methylene_blue"
-    assert molecules.PORPHIN.name == "porphin_D2h"
     assert molecular_systems.ElectronicSystem.__module__ == "molecular_systems.lvc.system"
     assert molecular_systems.RouterLayout.__module__ == "molecular_systems.lvc.layout"
     assert molecular_systems.TTNConfig.__module__ == "molecular_systems.lvc.config"
@@ -61,7 +55,6 @@ def test_packages_expose_their_own_api() -> None:
         "chain_mapping.spectral_densities",
         "molecular_systems",
         "molecular_systems.lvc",
-        "molecular_systems.lvc.molecules",
         "molecular_systems.lvc.plotting",
     ],
 )
@@ -104,7 +97,7 @@ def test_spectral_and_model_imports_do_not_load_chain_generation(module_name) ->
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-@pytest.mark.parametrize("module_name", ["molecular_systems.lvc.system", "molecular_systems.lvc.layout", "molecular_systems.lvc.molecules"])
+@pytest.mark.parametrize("module_name", ["molecular_systems.lvc.system", "molecular_systems.lvc.layout"])
 def test_molecular_definitions_do_not_load_chain_generation(module_name):
     code = (
         "import importlib, sys\n"

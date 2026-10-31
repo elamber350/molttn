@@ -8,7 +8,7 @@ import pytest
 from _sd_inputs import methylene_blue_sds
 
 from chain_mapping import SD, BathConfig, SDMatrix, generate_bath, load_sd_mat, save_sd_mat
-from molecular_systems.lvc.molecules import PORPHIN, PORPHIN_BLOCKS
+from _molecules import PORPHIN, PORPHIN_BLOCKS
 
 COORDS = PORPHIN.coords
 
