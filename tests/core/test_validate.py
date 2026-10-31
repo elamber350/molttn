@@ -169,9 +169,9 @@ def test_tree_topology_traversals_respect_child_order() -> None:
         },
     )
 
-    assert topology.preorder_sites() == ("root", "b", "b0", "a", "a1", "a0")
-    assert topology.subtree_preorder_sites("a") == ("a", "a1", "a0")
-    assert topology.postorder_sites() == ("b0", "b", "a1", "a0", "a", "root")
+    assert topology.parents_first_sites() == ("root", "b", "b0", "a", "a1", "a0")
+    assert topology.subtree_parents_first_sites("a") == ("a", "a1", "a0")
+    assert topology.children_first_sites() == ("b0", "b", "a1", "a0", "a", "root")
 
 
 def test_validate_tns_tno_compatibility_rejects_physical_dimension_mismatch() -> None:

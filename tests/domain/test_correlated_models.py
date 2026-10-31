@@ -129,7 +129,7 @@ def _source(system, coord):
 
 
 def _reference_ham(system, bath, tno, *, ttn_config):
-    sites = tno.topology.preorder_sites()
+    sites = tno.topology.parents_first_sites()
     dims = tno.phys_dim_by_site
 
     def term(local):
@@ -256,7 +256,7 @@ def test_binary_router_grouping_bonds_and_dense_ham():
     embedded = embed_chi(build_initial_tns(resolve_network(system, bath, ttn_config=ttn_config)), requested_chi_by_bond=dims)
     assert embedded.topology == binary.topology
     def ordered_matrix(tno):
-        sites = [site for site in tno.topology.preorder_sites() if tno.phys_dim_by_site[site] > 1]
+        sites = [site for site in tno.topology.parents_first_sites() if tno.phys_dim_by_site[site] > 1]
         sizes = [tno.phys_dim_by_site[site] for site in sites]
         order = [sites.index(site) for site in sorted(sites)]
         tensor = dense_matrix_from_tno(tno).reshape(sizes * 2)

@@ -130,7 +130,7 @@ def build_tno(network: LVCNetwork, *, phys_dim_by_site: Mapping[Site, int] | Non
             tensors[site] = factories[site](dim)
         slots_by_site[branch.sites[0]] = chain_entry_slots(branch.anchor, branch.coeffs.lrc_coords, branch.coeffs.nnc_prof[0])
 
-    for router in topology.postorder_sites():
+    for router in topology.children_first_sites():
         if is_router_site(router):
             children = [slots_by_site[child] for child in topology.children_of(router)]
             tensors[router], slots_by_site[router] = build_additive_router(children, source_order=network.system.coords)

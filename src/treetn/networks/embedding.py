@@ -15,7 +15,7 @@ def _cap_chi(tns: TreeTNS, *, requested_chi_by_bond: dict[tuple[Site, Site], int
     topology = tns.topology
     phys_dim_by_site = tns.phys_dim_by_site
     subtree_dim_by_site: dict[Site, int] = {}
-    for site in topology.postorder_sites():
+    for site in topology.children_first_sites():
         subtree_dim_by_site[site] = phys_dim_by_site[site] * prod(subtree_dim_by_site[child] for child in topology.children_of(site))
 
     total_hilbert_dim = subtree_dim_by_site[topology.root]

@@ -49,7 +49,7 @@ def _env_by_neighbor_for_site(
 def _compute_awa_child_envs(tns: TreeTNS, tno: TreeTNO) -> dict[Site, Array]:
     """Initialize/form dict mapping Sites to the AWA env consumed by their parent site."""
     awa_child_env_by_site: dict[Site, Array] = {}
-    for site in tns.topology.postorder_sites():
+    for site in tns.topology.children_first_sites():
         awa_child_env_by_site[site] = _compute_awa_child_env_for_site(tns, tno, site, awa_child_env_by_site)
     return awa_child_env_by_site
 

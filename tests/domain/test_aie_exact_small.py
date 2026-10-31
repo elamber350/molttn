@@ -52,7 +52,7 @@ def test_aie_evolve_matches_dense_exact_for_short_time() -> None:
     obs_dense = {}
     for spec in operators:
         local_ops = []
-        for site in tno.topology.preorder_sites():
+        for site in tno.topology.parents_first_sites():
             local_ops.append(
                 spec.matrix if site == spec.site else np.eye(tno.phys_dim_by_site[site], dtype=np.complex128)
             )

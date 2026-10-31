@@ -11,7 +11,7 @@ def _compute_aa_child_envs(tns: TreeTNS) -> dict[Site, Array]:
     """
     aa_child_env_by_site: dict[Site, Array] = {}
     topology = tns.topology
-    for site in topology.postorder_sites():
+    for site in topology.children_first_sites():
         parent = topology.parent_of(site)
         target_neighbor = _ROOT_DUMMY_PARENT if parent is None else parent
         env_by_neighbor = _env_by_neighbor_for_site(topology, site, None, aa_child_env_by_site, target_neighbor=target_neighbor)

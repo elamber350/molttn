@@ -16,6 +16,7 @@ def sweep(
 
     Missing environments are computed after canonicalizing the state.
     on_bond_return(site, tensor) is called for each non-root site while it holds the orthogonality center, before the reverse QR split.
+    Subtrees whose site tensors all have one element are skipped with their envs kept; on_bond_return gets their single-coefficient tensors as is
 
     Returns the updated state and operator environments.
     """
@@ -24,11 +25,24 @@ def sweep(
         tns.canonicalize()
         awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
 
+    # Microoptimization: if the subtree of a spans a 1D space, its bond and site steps apply exp(±i E dt/2) phases with the same E which cancel so they can be skipped
+    frozen: set[Site] = set()
+    for site in topology.children_first_sites():
+        if tns.site_tensors[site].size == 1 and all(child in frozen for child in topology.children_of(site)):
+            frozen.add(site)
+
     def visit(site: Site, awa_parent_env_of_site: Array) -> None:
         h_eff = _make_site_effective_ham(topology, tno, site, awa_parent_env_of_site, awa_child_env_by_site)
         tns.site_tensors[site] = _apply_exp_operator(h_eff, tns.site_tensors[site], -1j * dt / 2.0)
 
         for child in topology.children_of(site):
+            # Assuming there's no on_bond_return callback, skip having to evolve the child sites in the 1D subtree
+            if child in frozen:
+                if on_bond_return is not None:
+                    for frozen_site in topology.subtree_parents_first_sites(child)[::-1]:
+                        on_bond_return(frozen_site, tns.site_tensors[frozen_site])
+                continue
+
             child_axis = topology.child_axis_index(site, child)
             q_parent, c_forward = _qr_tensor(tns.site_tensors[site], child_axis)
             tns.site_tensors[site] = q_parent

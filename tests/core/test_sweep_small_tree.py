@@ -141,6 +141,39 @@ def _build_zero_h_problem() -> tuple[TreeTNS, TreeTNO]:
     return tns, tno
 
 
+def _build_dormant_tail_problem() -> tuple[TreeTNS, TreeTNO]:
+    """Chain root - mid - tail - tail_end whose tail sites have physical dimension one but nonzero Hamiltonian terms."""
+    topology = TreeTopology.from_bonds(
+        sites=("root", "mid", "tail", "tail_end"),
+        bonds=(("root", "mid"), ("mid", "tail"), ("tail", "tail_end")),
+        root="root",
+    )
+    tns = TreeTNS(
+        topology=topology,
+        site_tensors={
+            "root": np.reshape(np.array([1.0, 1.0j], dtype=np.complex128) / np.sqrt(2.0), (1, 1, 2)),
+            "mid": np.reshape(np.array([0.8, 0.6], dtype=np.complex128), (1, 1, 2)),
+            "tail": np.ones((1, 1, 1), dtype=np.complex128),
+            "tail_end": np.ones((1, 1), dtype=np.complex128),
+        },
+    )
+
+    # Operator bond channels: 0 = term placed upstream, 1 = local term pending, 2 = x coupling pending.
+    z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128)
+    x = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
+    ident = np.eye(2, dtype=np.complex128)
+    root = np.zeros((1, 3, 2, 2), dtype=np.complex128)
+    root[0, 0], root[0, 1], root[0, 2] = 0.25 * z, ident, 0.3 * x
+    mid = np.zeros((3, 2, 2, 2), dtype=np.complex128)
+    mid[0, 0], mid[1, 0], mid[1, 1], mid[2, 0] = ident, 0.1 * z, ident, x
+    tail = np.zeros((2, 2, 1, 1), dtype=np.complex128)
+    tail[0, 0], tail[1, 0], tail[1, 1] = 1.0, 0.2, 1.0
+    tail_end = np.zeros((2, 1, 1), dtype=np.complex128)
+    tail_end[0], tail_end[1] = 1.0, -0.15
+    tno = TreeTNO(topology=topology, site_tensors={"root": root, "mid": mid, "tail": tail, "tail_end": tail_end})
+    return tns, tno
+
+
 def _uniform_requested_chi(tns: TreeTNS, dim: int) -> dict[tuple[str, str], int]:
     return {bond: int(dim) for bond in tns.topology.bonds()}
 
@@ -208,6 +241,28 @@ def test_sweep_reports_each_bond_while_its_tensor_holds_the_orthogonality_center
 
     sweep(tns, tno, dt=0.05, on_bond_return=check_bond)
     assert reported_sites == ["left", "right"]
+
+
+def test_sweep_skips_one_dimensional_subtrees_and_matches_exact_evolution() -> None:
+    tns, tno = _build_dormant_tail_problem()
+    tns = embed_chi(tns, requested_chi_by_bond=_uniform_requested_chi(tns, 2))
+    tns.canonicalize()
+    awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
+    frozen_tensors = {site: tns.site_tensors[site] for site in ("tail", "tail_end")}
+    frozen_envs = {site: awa_child_env_by_site[site] for site in ("tail", "tail_end")}
+    psi0 = dense_state_from_tns(tns)
+    reported_sites = []
+
+    for _ in range(3):
+        sweep(tns, tno, dt=0.01, awa_child_env_by_site=awa_child_env_by_site, on_bond_return=lambda site, tensor: reported_sites.append(site))
+
+    for site in frozen_tensors:
+        assert tns.site_tensors[site] is frozen_tensors[site]
+        assert awa_child_env_by_site[site] is frozen_envs[site]
+    assert sorted(reported_sites) == sorted(["mid", "tail", "tail_end"] * 3)
+    # No global-phase alignment: the tail's constant energy must still enter the phase.
+    psi_exact = exact_evolution(dense_matrix_from_tno(tno), psi0, np.asarray([0.03], dtype=np.float64))[0]
+    np.testing.assert_allclose(dense_state_from_tns(tns), psi_exact, atol=1e-6)
 
 
 def test_normalized_evolution_keeps_root_environment_current() -> None:

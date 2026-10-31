@@ -101,10 +101,10 @@ class TreeTopology:
                 out.append((site, child))
         return tuple(out)
 
-    def subtree_preorder_sites(self, site: Site) -> tuple[Site, ...]:
-        """List a subtree root and its descendants in preorder.
+    def subtree_parents_first_sites(self, site: Site) -> tuple[Site, ...]:
+        """List a subtree root and its descendants, each site before its children (DFS preorder).
 
-        For the example tree specified at the top of the module, subtree_preorder_sites("a") returns ("a", "a1", "a2")
+        For the example tree specified at the top of the module, subtree_parents_first_sites("a") returns ("a", "a1", "a2")
         """
         order: list[Site] = []
 
@@ -116,15 +116,15 @@ class TreeTopology:
         walk(site)
         return tuple(order)
 
-    def preorder_sites(self) -> tuple[Site, ...]:
-        """List all sites in preorder, with each site before descendants.
+    def parents_first_sites(self) -> tuple[Site, ...]:
+        """List all sites, each site before its children (DFS preorder).
 
         For the example tree specified at the top of the module, returns ("root", "a", "a1", "a2", "b", "b1")
         """
-        return self.subtree_preorder_sites(self.root)
+        return self.subtree_parents_first_sites(self.root)
 
-    def postorder_sites(self) -> tuple[Site, ...]:
-        """List all sites in postorder, with descendants before parents.
+    def children_first_sites(self) -> tuple[Site, ...]:
+        """List all sites, each site after its children (DFS postorder).
 
         For the example tree, returns ("a1", "a2", "a", "b1", "b", "root")
         """

@@ -52,7 +52,7 @@ class TreeTNS:
         if site not in self.site_tensors:
             raise ValueError(f"Site {site!r} is not in the TreeTNS.")
 
-        for current in topology.postorder_sites():
+        for current in topology.children_first_sites():
             parent = topology.parent_of(current)
             if parent is None:
                 continue
