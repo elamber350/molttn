@@ -104,6 +104,7 @@ def run_lvc_aie(
     write_times_by_mode: Mapping[str, Sequence[float]] | None = None,
     output_dir: str | Path | None = None,
     backend: BackendName = "auto",
+    on_ckpt: Callable[[str, Path, float], None] | None = None,
 ) -> dict[str, AIERunResult]:
     """Run absorption, optional imaginary time, and optional emission for 'system'.
 
@@ -132,6 +133,7 @@ def run_lvc_aie(
         write_times_by_mode: Times at which each mode's file is rewritten (and plotted) without a snapshot.
         output_dir: Output directory; each mode writes '<output_dir>/<mode>/<mode>.h5', rewritten at the write, checkpoint and final times.
         backend: Requested array backend.
+        on_ckpt: Optional callback on_ckpt(mode, ckpt_path, time), called after each checkpoint is kept (and its predecessor removed when overwriting).
 
     Returns:
         Workflow results for the requested modes.
@@ -163,6 +165,7 @@ def run_lvc_aie(
         write_times_by_mode=write_times_by_mode,
         output_dir=output_dir,
         backend=backend,
+        on_ckpt=on_ckpt,
     )
 
     resume = inputs.resume
@@ -198,6 +201,7 @@ def _run_mode(
     write_times_by_mode: Mapping[str, Sequence[float]] | None,
     output_dir: Path | None,
     backend: BackendName,
+    on_ckpt: Callable[[str, Path, float], None] | None = None,
     source_mode: str | None = None,
     resume_data: AIEResumeData | None = None,
     source_path: Path | None = None,
@@ -265,6 +269,8 @@ def _run_mode(
             if ckpt_overwrite_by_mode.get(mode, False) and last_ckpt_path not in (None, ckpt_path):
                 last_ckpt_path.unlink(missing_ok=True)
             last_ckpt_path = ckpt_path
+            if on_ckpt is not None:
+                on_ckpt(mode, ckpt_path, current_time)
         plot_aie_run(h5_path, system)
 
     after_step_hook: Callable[[EvolutionRun], None] | None = None

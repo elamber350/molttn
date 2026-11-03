@@ -14,6 +14,7 @@ from _system_helpers import D1, D2, NO_GROWTH, C, methylene_blue_config, real_ti
 
 from molecular_systems import ChiProfile, plot_aie_run, run_lvc_aie
 from molecular_systems.lvc import save_aie_outputs
+from molecular_systems.lvc.results import save_aie_ckpt
 from _molecules import METHYLENE_BLUE
 from molecular_systems.lvc.plotting.spectrum import compute_spectrum
 
@@ -210,6 +211,7 @@ def test_ckpt_overwrite_keeps_only_the_latest_snapshot_for_selected_modes(tmp_pa
     modes = ("absorption", "imaginary", "emission")
     output_dir = tmp_path / "run"
     system, ttn_config = methylene_blue_config()
+    calls: list[tuple[str, str, float, bool]] = []
     run_lvc_aie(
         system, ttn_config=ttn_config, **NO_GROWTH,
         bath_path=coeff_path,
@@ -219,13 +221,25 @@ def test_ckpt_overwrite_keeps_only_the_latest_snapshot_for_selected_modes(tmp_pa
         ckpt_overwrite_by_mode={"absorption": False, "imaginary": True, "emission": True},
         output_dir=output_dir,
         backend="numpy",
+        on_ckpt=lambda mode, path, time: calls.append((mode, path.name, time, path.exists())),
     )
+    assert calls == [(mode, f"{mode}_t{time:g}.h5", time, True) for mode in modes for time in (0.5, 1.0, 1.5)]
     ckpt_names = {mode: sorted(path.name for path in (output_dir / mode).glob(f"{mode}_t*.h5")) for mode in modes}
     assert ckpt_names == {
         "absorption": ["absorption_t0.5.h5", "absorption_t1.5.h5", "absorption_t1.h5"],
         "imaginary": ["imaginary_t1.5.h5"],
         "emission": ["emission_t1.5.h5"],
     }
+
+
+@pytest.mark.parametrize(("time", "suffix"), [(5000.0, "5000"), (0.5, "0.5"), (1e-5, "0.00001"), (1000000.0, "1000000"), (1000001.0, "1000001"), (0.1, "0.1")])
+def test_save_aie_ckpt_names_round_trip_the_time(tmp_path: Path, time: float, suffix: str) -> None:
+    h5_path = tmp_path / "absorption.h5"
+    h5_path.write_bytes(b"data")
+    ckpt_path = save_aie_ckpt(h5_path, time)
+    assert ckpt_path.name == f"absorption_t{suffix}.h5"
+    assert float(ckpt_path.stem.removeprefix("absorption_t")) == time
+    assert ckpt_path.read_bytes() == b"data"
 
 
 def test_run_lvc_aie_write_times_replace_old_file_with_complete_snapshots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

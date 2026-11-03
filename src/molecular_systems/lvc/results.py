@@ -144,7 +144,7 @@ def _save_aie_h5(evolution: EvolutionRun, metadata: Mapping[str, Any], path: Pat
 def save_aie_ckpt(h5_path: str | Path, time: float) -> Path:
     """Keep the current file at 'h5_path' as '<stem>_t<time>.h5', replacing an older checkpoint of that time."""
     h5_path = Path(h5_path)
-    ckpt_path = h5_path.with_name(f"{h5_path.stem}_t{time:g}{h5_path.suffix}")
+    ckpt_path = h5_path.with_name(f"{h5_path.stem}_t{np.format_float_positional(float(time), trim='-')}{h5_path.suffix}")
     temp_path = ckpt_path.with_name(f".{ckpt_path.name}.tmp")
     temp_path.unlink(missing_ok=True)
     # Files are only ever replaced, never modified in place, so a hard link is a stable copy.

@@ -157,14 +157,14 @@ def test_grow_matches_across_checkpoint_resume(tmp_path, grow_step):
         write_times_by_mode={"absorption": times[1:]},
         output_dir=tmp_path / "out",
     )["absorption"].evolution
-    with h5py.File(tmp_path / "out" / "absorption" / f"absorption_t{times[2]:g}.h5", "r") as h5_file:
+    with h5py.File(tmp_path / "out" / "absorption" / f"absorption_t{np.format_float_positional(times[2], trim='-')}.h5", "r") as h5_file:
         assert h5_file["metadata"]["chain_growth"]["step"][()] == grow_step
     continued = run_lvc_aie(
         system,
         ttn_config=ttn_config,
         **options,
         evolve_times_by_mode={"absorption": times},
-        resume_from=(tmp_path / "out" / "absorption" / f"absorption_t{times[2]:g}.h5", "absorption"),
+        resume_from=(tmp_path / "out" / "absorption" / f"absorption_t{np.format_float_positional(times[2], trim='-')}.h5", "absorption"),
     )["absorption"].evolution
 
     validate_tns_tno_compatibility(continued.latest_tns, continued.tno)
