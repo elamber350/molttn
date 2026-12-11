@@ -89,8 +89,8 @@ def _validate_site_op(site_op: "SiteOp", phys_dim_by_site: dict[Site, int]) -> N
 
     # Check SiteOp phys dim against the phys dim in the TreeTNS
     expected_dim = phys_dim_by_site[site_op.site]
-    if site_op.matrix.shape != (expected_dim, expected_dim):
-        raise ValueError(f"SiteOp {site_op.label!r} expects a ({expected_dim}, {expected_dim}) matrix at site {site_op.site!r}, got {site_op.matrix.shape}.")
+    if site_op.matrix.shape not in ((expected_dim, expected_dim), (expected_dim,)):
+        raise ValueError(f"SiteOp {site_op.label!r} expects a ({expected_dim}, {expected_dim}) matrix or ({expected_dim},) diagonal at site {site_op.site!r}, got {site_op.matrix.shape}.")
 
     project_onto = site_op.project_onto
     if project_onto is not None and not (project_onto[0] in phys_dim_by_site and 0 <= project_onto[1] < phys_dim_by_site[project_onto[0]]):

@@ -88,7 +88,7 @@ resume_from = ("output/absorption/absorption_t5000.h5", "emission")    # emissio
 When the start mode is the saved mode, its time grid must still start at 0 and contain the saved final time; propagation continues from there.
 A later start mode begins from the saved final state at its own t = 0. Requested modes before the start mode are skipped, and later ones follow as usual.
 Keep the original bath file available.
-See the [molecular workflow reference](docs/molecular-workflows.md) for growth settings, pulse recovery, measurements and plotting.
+See the [molecular workflow reference](docs/molecular-workflows.md) for model configuration, growth settings, measurements and plotting.
 
 ## Core-only usage
 
@@ -96,15 +96,11 @@ See the [molecular workflow reference](docs/molecular-workflows.md) for growth s
 The [core reference](docs/treetn.md) includes a complete CPU example constructing a two-site state and Hamiltonian, evolving them, and recording energy and norm.
 It also covers tensor axes, bond embedding, serialization and backend selection.
 
-Evolution accepts `backend="numpy"`, `"cupy"`, or `"auto"`.
-The default `"auto"` selects a usable CUDA device or warns once and uses NumPy.
-Explicit `"cupy"` requires a working GPU setup.
-
 ## Technical reference
 
 - [Tree tensor networks](docs/treetn.md): core example, tensor conventions, HDF5 runs and time-dependent Hamiltonians.
-- [Chain mapping](docs/chain-mapping.md): SD construction, units, thermalization, gauges, coefficient generation and file formats.
-- [Molecular workflows](docs/molecular-workflows.md): model configuration, adaptive growth, explicit pulses and observables.
+- [Chain mapping](docs/chain-mapping.md): SD files, lineshapes, coefficient generation and gauges.
+- [Molecular workflows](docs/molecular-workflows.md): model configuration, adaptive growth, measurements and plots.
 
 ## Development
 

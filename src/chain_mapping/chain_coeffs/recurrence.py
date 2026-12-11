@@ -3,6 +3,7 @@ import math
 import numpy as np
 from numba import njit
 
+from ..shared.validation import normalize_gauge
 from .coefficients import ChainCoeffs
 
 
@@ -79,7 +80,7 @@ def _lrc_profs(freqs, weights, ose_prof, offdiag, coupled_weights) -> tuple[np.n
     return profs / math.sqrt(math.pi), overlaps
 
 
-def build_chain(freqs: np.ndarray, weights: np.ndarray, *, n_coeffs, anchor: str, temp_K: float, gauge: str = "cholesky_lower", lrc_coords=(), coupled_weights_channels=()) -> ChainCoeffs:
+def build_chain(freqs: np.ndarray, weights: np.ndarray, *, n_coeffs, anchor: str, temp_K: float, gauge: str = "cholesky", lrc_coords=(), coupled_weights_channels=()) -> ChainCoeffs:
     """Build a labeled bath chain with zero or more long-range couplings (LRCs).
 
     Args:
@@ -95,6 +96,7 @@ def build_chain(freqs: np.ndarray, weights: np.ndarray, *, n_coeffs, anchor: str
     Returns:
         ChainCoeffs with coefficients and adjacent-polynomial overlap diagnostics.
     """
+    gauge = normalize_gauge(gauge)
     if n_coeffs > np.count_nonzero(weights):
         raise ValueError(f"n_coeffs ({n_coeffs}) exceeds the number of nonzero weights ({np.count_nonzero(weights)}).")
     coupled_weights = np.asarray(coupled_weights_channels, dtype=np.float64).reshape(-1, len(freqs))

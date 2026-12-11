@@ -2,25 +2,18 @@ from collections.abc import Callable
 
 from ..backend import Array, array_module
 from ._einsum import _awa_sandwich_labels, _labeled_einsum
-from ._sparse_diagonal import _site_sparse_diagonal_form, _sparse_diagonal_site_matvec, _SparseDiagonalSiteTensor
 from .environments import _env_by_neighbor_for_site, _neighbor_ids_for_site
-from .tensor_product_trees import TreeTNO
+from .sparse_tno import SparseForm, _apply_sparse_site_effective_ham, _sparse_form_for_site
+from .tensor_product_trees import BandedTensor, TreeTNO
 from .topology import Site, TreeTopology
 
 
 def _apply_site_effective_ham(
-    topology: TreeTopology,
-    tno: TreeTNO,
-    site: Site,
-    awa_parent_env: Array,
-    awa_child_env_by_site: dict[Site, Array],
-    a_tensor: Array,
-    *,
-    sparse_diagonal: _SparseDiagonalSiteTensor | None = None,
+    topology: TreeTopology, tno: TreeTNO, site: Site, awa_parent_env: Array, awa_child_env_by_site: dict[Site, Array], a_tensor: Array, *, sparse_form: SparseForm | None = None
 ) -> Array:
     """Returns the effective Hamiltonian H_eff[site] applied to 'a_tensor'.
 
-    'sparse_diagonal' is the diagonal form of tno.site_tensors[site] (see _site_sparse_diagonal_form); when given, it replaces the dense contraction.
+    'sparse_form' is the sparse form of tno.site_tensors[site] (see sparse_tno._sparse_form_for_site); when given, it replaces the dense einsum.
 
     Example:
         For neighbors ("p", "d", "e"), the operands use the following index labels:
@@ -33,15 +26,14 @@ def _apply_site_effective_ham(
 
         Output index labels are [0, 3, 6, 9]; one virtual per neighbor and one physical.
     """
-    if sparse_diagonal is not None:
-        children = topology.children_of(site)
-        return _sparse_diagonal_site_matvec(awa_parent_env, awa_child_env_by_site[children[0]] if children else None, sparse_diagonal, a_tensor)
+    awa_env_by_neighbor = _env_by_neighbor_for_site(topology, site, awa_parent_env, awa_child_env_by_site)
+    neighbors: tuple[Site, ...] = _neighbor_ids_for_site(topology, site)
+    if sparse_form is not None:
+        return _apply_sparse_site_effective_ham(sparse_form, neighbors, awa_env_by_neighbor, a_tensor)
 
     w_tensor = tno.site_tensors[site]
-
-    awa_env_by_neighbor = _env_by_neighbor_for_site(topology, site, awa_parent_env, awa_child_env_by_site)
-
-    neighbors: tuple[Site, ...] = _neighbor_ids_for_site(topology, site)
+    if isinstance(w_tensor, BandedTensor):
+        w_tensor = w_tensor.todense()
     virtual_labels_by_neighbor, phys_out_label, phys_in_label = _awa_sandwich_labels(neighbors)
 
     output_labels = [virtual_labels_by_neighbor[n][0] for n in neighbors] + [phys_out_label]
@@ -63,11 +55,11 @@ def _apply_bond_effective_ham(parent_env: Array, child_env: Array, bond_tensor: 
 
 
 def _make_site_effective_ham(topology: TreeTopology, tno: TreeTNO, site: Site, awa_parent_env_of_site: Array, awa_child_env_by_site: dict[Site, Array]) -> Callable[[Array], Array]:
-    # Rebuilt per visit (cheap next to one matvec), so in-place Hamiltonian updates and basis growth are always seen.
-    sparse_diagonal = _site_sparse_diagonal_form(topology, tno, site)
+    # Cached on the TNO; replaced tensors (basis growth) are rebuilt, and evolve() clears the cache after in-place Hamiltonian updates.
+    sparse_form = _sparse_form_for_site(tno, site)
 
     def operator(a_tensor: Array) -> Array:
-        return _apply_site_effective_ham(topology, tno, site, awa_parent_env_of_site, awa_child_env_by_site, a_tensor, sparse_diagonal=sparse_diagonal)
+        return _apply_site_effective_ham(topology, tno, site, awa_parent_env_of_site, awa_child_env_by_site, a_tensor, sparse_form=sparse_form)
 
     return operator
 

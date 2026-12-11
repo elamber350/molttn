@@ -1,8 +1,8 @@
 """LVC model -> tree network -> AIE run -> results.
 
-1. system, layout, config: electronic states, router tree and tree dimensions.
+1. system, config: electronic states and the tree layout and dimensions.
 2. network: resolve_network, then the TNO, TNS, observable, bond-dimension and pulse-block builders.
-3. pulses, inputs, workflow: run_lvc_aie builds the shared AIEInputs once, then propagates each mode.
+3. pulses, workflow: run_lvc_aie builds the shared inputs once, then propagates each mode.
 4. results, plotting: run results, their HDF5 files and the plots made from them.
 """
 
@@ -13,7 +13,7 @@ EXPORTS = {
     "AIERunResult": ".results",
     "ElectronicSystem": ".system",
     "GaussianPulse": ".pulses",
-    "RouterLayout": ".layout",
+    "RouterLayout": ".config",
     "ChiProfile": ".config",
     "TTNConfig": ".config",
     "LVCNetwork": ".network",

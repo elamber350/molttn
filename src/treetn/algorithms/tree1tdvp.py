@@ -10,13 +10,20 @@ from ._propagation import _apply_exp_operator
 
 
 def sweep(
-    tns: TreeTNS, tno: TreeTNO, dt: complex, *, awa_child_env_by_site: dict[Site, Array] | None = None, on_bond_return: Callable[[Site, Array], None] | None = None
+    tns: TreeTNS,
+    tno: TreeTNO,
+    dt: complex,
+    *,
+    awa_child_env_by_site: dict[Site, Array] | None = None,
+    on_bond_return: Callable[[Site, Array], None] | None = None,
+    term_counts: dict[tuple[Site, str], int] | None = None,
 ) -> tuple[TreeTNS, dict[Site, Array]]:
     """Perform one symmetric single-site TDVP sweep in place.
 
     Missing environments are computed after canonicalizing the state.
     on_bond_return(site, tensor) is called for each non-root site while it holds the orthogonality center, before the reverse QR split.
     Subtrees whose site tensors all have one element are skipped with their envs kept; on_bond_return gets their single-coefficient tensors as is
+    term_counts, kept across sweeps, records the Taylor terms each exponential needed so the next sweep checks convergence once (see _apply_exp_operator).
 
     Returns the updated state and operator environments.
     """
@@ -33,7 +40,7 @@ def sweep(
 
     def visit(site: Site, awa_parent_env_of_site: Array) -> None:
         h_eff = _make_site_effective_ham(topology, tno, site, awa_parent_env_of_site, awa_child_env_by_site)
-        tns.site_tensors[site] = _apply_exp_operator(h_eff, tns.site_tensors[site], -1j * dt / 2.0)
+        tns.site_tensors[site] = _apply_exp_operator(h_eff, tns.site_tensors[site], -1j * dt / 2.0, term_counts=term_counts, key=(site, "site_first"))
 
         for child in topology.children_of(site):
             # Assuming there's no on_bond_return callback, skip having to evolve the child sites in the 1D subtree
@@ -49,7 +56,7 @@ def sweep(
 
             parent_env_for_child = _compute_awa_parent_env_for_child(tns, tno, site, child, awa_parent_env_of_site, awa_child_env_by_site)
             k_eff = _make_bond_effective_ham(parent_env_for_child, awa_child_env_by_site[child])
-            c_forward = _apply_exp_operator(k_eff, c_forward, +1j * dt / 2.0)
+            c_forward = _apply_exp_operator(k_eff, c_forward, +1j * dt / 2.0, term_counts=term_counts, key=(child, "bond_down"))
 
             tns.site_tensors[child] = _contract_matrix_into_axis(tns.site_tensors[child], c_forward, 0)
             visit(child, parent_env_for_child)
@@ -68,11 +75,11 @@ def sweep(
             awa_child_env_by_site[child] = _compute_awa_child_env_for_site(tns, tno, child, awa_child_env_by_site)
 
             k_eff = _make_bond_effective_ham(awa_child_env_by_site[child], parent_env_for_child)
-            c_reverse = _apply_exp_operator(k_eff, c_reverse, +1j * dt / 2.0)
+            c_reverse = _apply_exp_operator(k_eff, c_reverse, +1j * dt / 2.0, term_counts=term_counts, key=(child, "bond_up"))
 
             tns.site_tensors[site] = _contract_matrix_into_axis(tns.site_tensors[site], c_reverse, child_axis)
 
-        tns.site_tensors[site] = _apply_exp_operator(h_eff, tns.site_tensors[site], -1j * dt / 2.0)
+        tns.site_tensors[site] = _apply_exp_operator(h_eff, tns.site_tensors[site], -1j * dt / 2.0, term_counts=term_counts, key=(site, "site_second"))
 
     root = topology.root
     xp = array_module(tns.site_tensors[root])

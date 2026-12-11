@@ -98,9 +98,11 @@ def normalize_correlation_blocks(coords, blocks) -> tuple[tuple[str, ...], ...]:
     return blocks
 
 
-def normalize_gauge(gauge: str) -> str:
+def normalize_gauge(gauge: str, *, allow_legacy: bool = False) -> str:
     """Return a canonical factor-gauge name."""
     normalized = str(gauge).strip().lower()
+    if allow_legacy and normalized in ("cholesky_lower", "cholesky_upper"):
+        return normalized
     if normalized not in GAUGES:
         raise ValueError(f"gauge must be one of {GAUGES}, got {gauge!r}.")
     return normalized

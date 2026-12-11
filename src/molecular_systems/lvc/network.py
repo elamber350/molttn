@@ -1,22 +1,31 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from itertools import combinations
 
 import numpy as np
 
 from chain_mapping.chain_coeffs.coefficients import Bath, ChainCoeffs
-from treetn.networks import SiteOp, TreeTNO, TreeTNS
+from treetn.networks import BandedTensor, SiteOp, TreeTNO, TreeTNS
 from treetn.networks.topology import Site, TreeTopology
 
-from ..bath_chains.layout import ChainBranch, bath_site, is_router_site, router_site
-from ..bath_chains.mpo_tensors import chain_mpo_factories
-from ..bath_chains.observables import build_fock_site_ops
-from ..bath_chains.operators import bosonic_nonvacuum_projector
-from ..bath_chains.routing import build_additive_root, build_additive_router, chain_entry_slots
+from ..bath_chains import obb as obb_mod
+from ..bath_chains.branch import ChainBranch, bath_site
+from ..bath_chains.operators import bosonic_nonvacuum_projector_diagonal, build_fock_site_ops
+from ..bath_chains.tno import bosonic_op_basis, build_additive_root, build_additive_router, chain_entry_slots, chain_site_cores, chain_site_tensor
 from .config import TTNConfig
 from .system import ElectronicSystem
 
 SYS_SITE: Site = "system"
+_ROUTER_PREFIX = "router_"
+
+
+def router_site(name: str) -> str:
+    return f"{_ROUTER_PREFIX}{name}"
+
+
+def is_router_site(site: str) -> bool:
+    return site.startswith(_ROUTER_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -25,13 +34,15 @@ class LVCNetwork:
 
     'branches' hold each chain's truncated coefficients, attachment site and dimensions.
     'router_chi_by_site' gives the requested bond dimension above each router.
-    'topology' gives the child order of the system root and routers.
+    'topology' gives the child order of the system root, routers and any OBB backbones.
+    'obb_layout' is set when any chain site is split into an optimized boson basis.
     """
 
     system: ElectronicSystem
     branches: tuple[ChainBranch, ...]
     router_chi_by_site: dict[Site, int]
     topology: TreeTopology
+    obb_layout: obb_mod.OBBLayout | None = None
 
 
 def elec_source_operators(system: ElectronicSystem) -> dict[str, np.ndarray]:
@@ -66,7 +77,7 @@ def _branch(coeffs: ChainCoeffs, parent: Site, *, ttn_config: TTNConfig) -> Chai
 
 
 def resolve_network(system: ElectronicSystem, bath: Bath, *, ttn_config: TTNConfig) -> LVCNetwork:
-    """Validate the bath and configuration against the system and resolve the declared router tree, omitting empty routers."""
+    """Validate the bath and configuration against the system and resolve the router tree and optional OBB split, omitting empty routers."""
     unknown = {source for chain in bath.chains for source in chain.sources} - set(system.coords)
     if unknown:
         raise ValueError(f"Bath coordinates {sorted(unknown)} are not {system.name} coordinates.")
@@ -106,29 +117,46 @@ def resolve_network(system: ElectronicSystem, bath: Bath, *, ttn_config: TTNConf
         sites.extend(branch.sites)
         bonds.extend(branch.bonds()[1:])
     topology = TreeTopology.from_bonds(sites=sites, bonds=bonds, root=SYS_SITE, child_order_by_site=sys_router_children)
-    return LVCNetwork(system=system, branches=branches, router_chi_by_site=router_chi_by_site, topology=topology)
+    obb_dim_by_leaf = {site: dim for branch in branches for site, dim in ttn_config.obb_dim_by_site(branch.anchor, branch.sites).items()}
+    obb_layout = None
+    if obb_dim_by_leaf:
+        obb_layout = obb_mod.OBBLayout(topology=obb_mod.split_topology(topology, tuple(obb_dim_by_leaf)), obb_dim_by_leaf=obb_dim_by_leaf)
+        topology = obb_layout.topology
+    return LVCNetwork(system=system, branches=branches, router_chi_by_site=router_chi_by_site, topology=topology, obb_layout=obb_layout)
 
 
-def bath_mpo_factories(network: LVCNetwork) -> dict[Site, Callable[[int], np.ndarray]]:
-    """Map resolved bath sites to dimension-dependent Hamiltonian tensor builders."""
-    factories = {}
+def bath_tno_cores(network: LVCNetwork) -> dict[Site, np.ndarray]:
+    """Map resolved bath sites to their Fock-dimension-independent TNO cores (see bath_chains.tno.chain_site_tensor)."""
+    cores_by_site = {}
     for branch in network.branches:
         coeffs = branch.coeffs
-        factories.update(zip(branch.sites, chain_mpo_factories(ose_prof=coeffs.ose_prof, nnc_prof=coeffs.nnc_prof, lrc_profs=coeffs.lrc_profs), strict=True))
-    return factories
+        cores_by_site.update(zip(branch.sites, chain_site_cores(ose_prof=coeffs.ose_prof, nnc_prof=coeffs.nnc_prof, lrc_profs=coeffs.lrc_profs), strict=True))
+    return cores_by_site
+
+
+def bath_tno_factories(network: LVCNetwork) -> dict[Site, Callable[[int], BandedTensor]]:
+    """Map each bath site to a factory building its local TNO tensor at a given Fock dimension."""
+    obb_leaves = set(network.obb_layout.leaf_sites) if network.obb_layout is not None else set()
+    return {site: (bosonic_op_basis if site in obb_leaves else partial(chain_site_tensor, core)) for site, core in bath_tno_cores(network).items()}
 
 
 def build_tno(network: LVCNetwork, *, phys_dim_by_site: Mapping[Site, int] | None = None) -> TreeTNO:
-    """Build dynamically sized tensors using the supplied channel lists verbatim."""
+    """Build dynamically sized tensors using the supplied channel lists verbatim, including any OBB splits."""
     topology = network.topology
+    obb_leaves = set(network.obb_layout.leaf_sites) if network.obb_layout is not None else set()
     tensors = {}
     slots_by_site = {}
-    factories = bath_mpo_factories(network)
+    cores_by_site = bath_tno_cores(network)
     for branch in network.branches:
         for site, initial_dim in zip(branch.sites, branch.fock_dims, strict=True):
             dim = initial_dim if phys_dim_by_site is None else phys_dim_by_site[site]
-            tensors[site] = factories[site](dim)
-        slots_by_site[branch.sites[0]] = chain_entry_slots(branch.anchor, branch.coeffs.lrc_coords, branch.coeffs.nnc_prof[0])
+            if site in obb_leaves:
+                tensors[obb_mod.backbone_site(site)] = obb_mod.backbone_tno_tensor(cores_by_site[site])
+                tensors[site] = bosonic_op_basis(dim)
+            else:
+                tensors[site] = chain_site_tensor(cores_by_site[site], dim)
+        entry = obb_mod.backbone_site(branch.sites[0]) if branch.sites[0] in obb_leaves else branch.sites[0]
+        slots_by_site[entry] = chain_entry_slots(branch.anchor, branch.coeffs.lrc_coords, branch.coeffs.nnc_prof[0])
 
     for router in topology.children_first_sites():
         if is_router_site(router):
@@ -142,15 +170,19 @@ def build_tno(network: LVCNetwork, *, phys_dim_by_site: Mapping[Site, int] | Non
     return TreeTNO(topology=topology, site_tensors=tensors)
 
 
-def build_initial_tns(network: LVCNetwork, *, phys_dim_by_site: Mapping[Site, int] | None = None) -> TreeTNS:
-    """Bath vacuum with supplied or configured dimensions, unit-norm S0 and dipole-weighted excited branches."""
-    elec = np.asarray((1.0, *network.system.dipoles), dtype=np.complex128)
-    dipole_norm = np.linalg.norm(elec[1:])
-    if dipole_norm == 0:
-        raise ValueError("Cannot prepare an absorption doorway with zero dipoles.")
-    elec[1:] /= dipole_norm
+def build_initial_tns(network: LVCNetwork, *, phys_dim_by_site: Mapping[Site, int] | None = None, driven: bool = False) -> TreeTNS:
+    """Bath vacuum with supplied or configured dimensions; pure S0 when 'driven', else unit-norm S0 plus dipole-weighted excited branches."""
+    if driven:
+        elec = np.zeros(len(network.system.dipoles) + 1, dtype=np.complex128)
+        elec[0] = 1.0
+    else:
+        elec = np.asarray((1.0, *network.system.dipoles), dtype=np.complex128)
+        dipole_norm = np.linalg.norm(elec[1:])
+        if dipole_norm == 0:
+            raise ValueError("Cannot prepare an absorption doorway with zero dipoles.")
+        elec[1:] /= dipole_norm
     states = {SYS_SITE: elec}
-    states.update({router: np.ones(1, dtype=np.complex128) for router in network.topology.sites if is_router_site(router)})
+    states.update({site: np.ones(1, dtype=np.complex128) for site in network.topology.sites if is_router_site(site) or obb_mod.is_backbone_site(site)})
     for branch in network.branches:
         for site, fock_dim in zip(branch.sites, branch.fock_dims, strict=True):
             states[site] = np.zeros(fock_dim if phys_dim_by_site is None else phys_dim_by_site[site], dtype=np.complex128)
@@ -163,6 +195,8 @@ def build_requested_chi(network: LVCNetwork) -> dict[tuple[Site, Site], int]:
     dimensions = {(topology.parent_of(site), site): chi for site, chi in network.router_chi_by_site.items()}
     for branch in network.branches:
         dimensions.update(branch.requested_chi_by_bond())
+    if network.obb_layout is not None:
+        dimensions = obb_mod.split_requested_chi(dimensions, network.obb_layout)
     return dimensions
 
 
@@ -182,7 +216,9 @@ def build_site_ops(network: LVCNetwork, *, fock_edge_offset: int) -> tuple[SiteO
     # Joint p(n > 0, S0) on the first three sites of each chain; exact value is 0 since S0 couples to no chain. Divide by s0 for the S0-branch leak.
     for branch in network.branches:
         operators.extend(
-            SiteOp(label=f"s0_leak_{site}", site=site, matrix=bosonic_nonvacuum_projector(fock_dim), matrix_factory=bosonic_nonvacuum_projector, project_onto=(SYS_SITE, 0))
+            SiteOp(
+                label=f"s0_leak_{site}", site=site, matrix=bosonic_nonvacuum_projector_diagonal(fock_dim), matrix_factory=bosonic_nonvacuum_projector_diagonal, project_onto=(SYS_SITE, 0)
+            )
             for site, fock_dim in zip(branch.sites[:3], branch.fock_dims[:3], strict=True)
         )
     return tuple(operators)

@@ -13,7 +13,7 @@ from treetn import (
     load_evolution_run,
     save_evolution_run,
 )
-from molecular_systems.bath_chains.mpo_tensors import chain_mpo_factories
+from molecular_systems.bath_chains.tno import chain_site_cores, chain_site_tensor
 
 """
 Pedagogical 3LS monomer absorption.
@@ -98,20 +98,21 @@ sys_tno[0, 0, 3, 0] = elec_ident
 sys_tno[0, 0, 0, 1] = t[0] * x12
 sys_tno[0, 0, 0, 2] = elec_ident
 
-chain_1_mpo_site_tensors = [factory(fock_dim) for factory in chain_mpo_factories(ose_prof=e, nnc_prof=t, lrc_profs=(gamma,))]
-chain_2_mpo_site_tensors = [factory(fock_dim) for factory in chain_mpo_factories(ose_prof=e, nnc_prof=t, lrc_profs=(gamma,))]
-chain_c_mpo_site_tensors = [factory(fock_dim) for factory in chain_mpo_factories(ose_prof=e, nnc_prof=t)]
+chain_1_site_tensors = [chain_site_tensor(c, fock_dim) for c in chain_site_cores(ose_prof=e, nnc_prof=t, lrc_profs=(gamma,))]
+chain_2_site_tensors = [chain_site_tensor(c, fock_dim) for c in chain_site_cores(ose_prof=e, nnc_prof=t, lrc_profs=(gamma,))]
+chain_c_site_tensors = [chain_site_tensor(c, fock_dim) for c in chain_site_cores(ose_prof=e, nnc_prof=t)]
 
 tno_tensors_by_site = {"sys": sys_tno}
-tno_tensors_by_site.update(dict(zip(s1_sites, chain_1_mpo_site_tensors)))
-tno_tensors_by_site.update(dict(zip(s2_sites, chain_2_mpo_site_tensors)))
-tno_tensors_by_site.update(dict(zip(c_sites, chain_c_mpo_site_tensors)))
+tno_tensors_by_site.update(dict(zip(s1_sites, chain_1_site_tensors)))
+tno_tensors_by_site.update(dict(zip(s2_sites, chain_2_site_tensors)))
+tno_tensors_by_site.update(dict(zip(c_sites, chain_c_site_tensors)))
 
 tno = TreeTNO(topology, tno_tensors_by_site)
 
 # Site operators
-from molecular_systems.bath_chains import bosonic_number as number
-site_ops = [SiteOp(label=f"fock_occ_{site}", site=site, matrix=number(fock_dim)) for site in chain_sites]
+from molecular_systems.bath_chains import bosonic_number_diagonal
+
+site_ops = [SiteOp(label=f"fock_occ_{site}", site=site, matrix=bosonic_number_diagonal(fock_dim)) for site in chain_sites]
 
 initial_evolve_times = range(0, 3)
 continuation_evolve_times = range(2, 5)

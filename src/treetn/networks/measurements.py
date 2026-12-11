@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from ..backend import Array, ResolvedBackendName, array_module, array_to_backend
-from ._contractions import _compute_aa_child_envs, _compute_aa_env_toward_neighbor, _compute_aoa, _compute_site_rdm
+from ._contractions import _compute_aa_child_envs, _compute_aa_env_toward_neighbor, _compute_aoa, _compute_site_rdm, _compute_site_rdm_diagonal
 from .environments import _env_by_neighbor_for_site
 from .tensor_product_trees import TreeTNS
 from .topology import Site
@@ -12,7 +12,7 @@ from .topology import Site
 class SiteOp:
     """Physical operator mapped to a site.
 
-    'matrix' stores the operator's matrix representation.
+    'matrix' stores the operator's matrix representation, or the diagonal (1-D) of a diagonal operator, which is measured from the RDM diagonal in O(d).
     'matrix_factory(dim)' defines that matrix at every dimension.
     'normalize_expect_vals' divides its EVs by the state's squared norm.
     'project_onto=(site, index)' measures on the state projected onto basis state 'index' of 'site'.
@@ -50,7 +50,8 @@ def compute_site_op_expect_vals(tns: TreeTNS, site_ops: Sequence[SiteOp]) -> dic
 
     Flow:
         Traverse the tree from root downward, carrying the parent-side env and updating during descent.
-            - If only one operator is requested at the incident site, compute the contraction directly.
+            - If every operator at the incident site is diagonal (1-D), compute and reuse the RDM diagonal.
+            - Else if only one operator is requested at the incident site, compute the contraction directly.
             - Otherwise compute and reuse the one-site reduced density matrix.
     """
     if not site_ops:
@@ -83,7 +84,12 @@ def compute_site_op_expect_vals(tns: TreeTNS, site_ops: Sequence[SiteOp]) -> dic
         """Recursive tree traversal while carrying parent-side env."""
         aa_env_by_neighbor = _env_by_neighbor_for_site(tns.topology, site, aa_parent_env_of_site, aa_child_env_by_site)
         site_ops_at_site = site_ops_by_site.get(site, ())
-        if len(site_ops_at_site) == 1:
+        if site_ops_at_site and all(site_op.matrix.ndim == 1 for site_op in site_ops_at_site):
+            populations = _compute_site_rdm_diagonal(tns, site, aa_env_by_neighbor)
+            xp = array_module(populations)
+            for site_op in site_ops_at_site:
+                expect_val_by_label[site_op.label] = complex(xp.dot(populations, xp.asarray(site_op.matrix)).item())
+        elif len(site_ops_at_site) == 1:
             site_op = site_ops_at_site[0]
             val = _compute_aoa(tns, site_op.site, site_op.matrix, aa_env_by_neighbor, target_neighbor=None)
             expect_val_by_label[site_op.label] = complex(val.item())
@@ -92,7 +98,7 @@ def compute_site_op_expect_vals(tns: TreeTNS, site_ops: Sequence[SiteOp]) -> dic
             xp = array_module(rdm)
             for site_op in site_ops_at_site:
                 matrix = xp.asarray(site_op.matrix)
-                val = xp.einsum("IO,OI", rdm, matrix, optimize=True)
+                val = xp.dot(xp.diagonal(rdm), matrix) if matrix.ndim == 1 else xp.einsum("IO,OI", rdm, matrix, optimize=True)
                 expect_val_by_label[site_op.label] = complex(val.item())
 
         for child in tns.topology.children_of(site):

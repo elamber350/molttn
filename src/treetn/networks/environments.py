@@ -1,7 +1,7 @@
 from ..backend import Array
 from ._einsum import _awa_sandwich_labels, _labeled_einsum
-from ._sparse_diagonal import _site_sparse_diagonal_form, _sparse_diagonal_env_toward_child, _sparse_diagonal_env_toward_parent
-from .tensor_product_trees import TreeTNO, TreeTNS
+from .sparse_tno import _compute_sparse_awa_env_toward_neighbor, _sparse_form_for_site
+from .tensor_product_trees import BandedTensor, TreeTNO, TreeTNS
 from .topology import Site, TreeTopology
 
 _ROOT_DUMMY_PARENT: Site = "__root_parent__"
@@ -80,15 +80,13 @@ def _compute_awa_env_toward_neighbor(tns: TreeTNS, tno: TreeTNO, site: Site, tar
         raise ValueError(f"target_neighbor {target_neighbor!r} not adjacent to site {site!r}.")
 
     a_tensor = tns.site_tensors[site]
+    sparse_form = _sparse_form_for_site(tno, site)
+    if sparse_form is not None:
+        return _compute_sparse_awa_env_toward_neighbor(sparse_form, neighbors, awa_env_by_neighbor, a_tensor, target_neighbor)
+
     w_tensor = tno.site_tensors[site]
-
-    sparse_diagonal = _site_sparse_diagonal_form(tns.topology, tno, site)
-    if sparse_diagonal is not None:
-        parent, *children = neighbors
-        if target_neighbor == parent:
-            return _sparse_diagonal_env_toward_parent(awa_env_by_neighbor[children[0]] if children else None, sparse_diagonal, a_tensor)
-        return _sparse_diagonal_env_toward_child(awa_env_by_neighbor[parent], sparse_diagonal, a_tensor)
-
+    if isinstance(w_tensor, BandedTensor):
+        w_tensor = w_tensor.todense()
     virtual_labels_by_neighbor, phys_out_label, phys_in_label = _awa_sandwich_labels(neighbors)
 
     a_conj_labels = [virtual_labels_by_neighbor[n][0] for n in neighbors] + [phys_out_label]

@@ -25,6 +25,7 @@ def main():
     output_dir = Path("output")
     temp_K = 300.0
     bath = load_bath(bath_path, temp_K=temp_K)
+    chain_sizing = bath.metadata["chain_sizing"]  # set in the bath script
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # TTN ansatz params.
@@ -35,11 +36,13 @@ def main():
             "b": ({"b_tuning": ("Bx", "By")}, "Bx_By"),
         }),
         router_chi_by_router={"*": 40},
-        chain_max_len_by_coord={},
+        chain_max_len_by_coord=chain_sizing["chain_max_len_by_coord"],
         fock_dim_prof_by_coord={"*": (10,)},
         chi_prof_by_coord={"*": ChiProfile(chi_max=40, chi_min=25, center=0.0, sharpness=3)},
+        obb_len_by_coord={},  # OBB-split sites per chain, e.g. {"*": 60}; {} disables OBB.
+        obb_dim_prof_by_coord={},  # OBB dimension caps, e.g. {"*": ((0, 128), (20, 64))} or {"<coord>": ChiProfile(...), "*": 32}.
     )
-    chain_growth = ChainGrowth(init_len=8, lrc_prof_cap_frac=0.95, thresh=1e-8, offset=2, step=4)
+    chain_growth = ChainGrowth(init_len=chain_sizing["init_len"], lrc_tail_tol=chain_sizing["lrc_tail_tol"], thresh=1e-8, offset=2, step=4)
     fock_growth = FockGrowth(thresh=1e-12, offset=3, step=4)
     plot_tree(resolve_network(SYSTEM, bath, ttn_config=ttn_config).topology, output_dir / "treelayout.png")
 

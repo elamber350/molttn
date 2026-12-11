@@ -1,8 +1,5 @@
-from chain_mapping.shared.constants import HARTREE_TO_EV
-
-from molecular_systems.lvc.layout import RouterLayout
+from molecular_systems.lvc.config import RouterLayout
 from molecular_systems.lvc.system import ElectronicSystem
-
 
 METHYLENE_BLUE = ElectronicSystem(
     name="methylene_blue",
@@ -19,30 +16,6 @@ METHYLENE_BLUE_LAYOUTS = {
     "flat": RouterLayout(),
     "tuning": RouterLayout({"tuning": ("D1", "D2")}),
 }
-
-
-TOY_MODEL = ElectronicSystem(
-    name="toy_model",
-    states=("S1", "S2", "S3"),
-    energies=tuple(value / HARTREE_TO_EV for value in (2.0, 2.2, 2.4)),
-    couplings=(0.0, 0.0, 0.0),
-    dipoles=(1.0, 0.7, 0.3),
-)
-
-TOY_MODEL_BLOCKS = (("S1", "S2", "S3"), ("S1_S2", "S1_S3", "S2_S3"))
-
-TOY_MODEL_LAYOUTS = {
-    "s1s2_renormalized": RouterLayout({
-        "tuning": ({"s1_s2": ("S1", "S2")}, "S3"),
-        "coupling": ({"s3": ("S1_S3", "S2_S3")}, "S1_S2"),
-    }),
-    "nested_s1s2_router": RouterLayout({
-        "tuning": ({"s1_s2": ({"router2": ("S1", "S2")},)}, "S3"),
-        "coupling": ("S1_S2", "S1_S3", "S2_S3"),
-    }),
-    "flat": RouterLayout(),
-}
-
 
 _AG = ("Qx", "Qy", "Bx", "By", "Qx_Bx", "Qy_By")
 _B1G = ("Qx_Qy", "Bx_By", "Qx_By", "Qy_Bx")

@@ -5,7 +5,7 @@ import h5py
 import numpy as np
 
 from ..backend import Array, to_numpy
-from .tensor_product_trees import TreeTNO, TreeTNS
+from .tensor_product_trees import BandedTensor, TreeTNO, TreeTNS
 from .topology import Site, TreeTopology
 
 
@@ -34,21 +34,26 @@ def _read_topology(group: Any) -> TreeTopology:
 
 
 def _write_site_tensors(group: Any, topology: TreeTopology, site_tensors: Mapping[Site, Array]) -> None:
-    """Write site tensors to numbered HDF5 datasets."""
+    """Write site tensors to numbered HDF5 datasets; a BandedTensor stores its diagonals with a 'banded_offsets' attribute."""
     for idx, site in enumerate(topology.sites):
-        dataset = group.create_dataset(f"{idx:06d}", data=to_numpy(site_tensors[site], dtype=np.complex128))
+        tensor = site_tensors[site]
+        banded = isinstance(tensor, BandedTensor)
+        dataset = group.create_dataset(f"{idx:06d}", data=to_numpy(tensor.diagonals if banded else tensor, dtype=np.complex128))
         dataset.attrs["site"] = site
+        if banded:
+            dataset.attrs["banded_offsets"] = np.asarray(tensor.offsets, dtype=np.int64)
 
 
-def _read_site_tensors(group: Any) -> dict[Site, np.ndarray]:
+def _read_site_tensors(group: Any) -> dict[Site, np.ndarray | BandedTensor]:
     """Read site tensors from an HDF5 group."""
-    site_tensors: dict[Site, np.ndarray] = {}
+    site_tensors: dict[Site, np.ndarray | BandedTensor] = {}
     for dataset_name in sorted(group.keys()):
         dataset = group[dataset_name]
         if "site" not in dataset.attrs:
             raise ValueError(f"Missing site attribute on tensor dataset {dataset.name!r}.")
         site = str(dataset.attrs["site"])
-        site_tensors[site] = np.array(dataset[()], dtype=np.complex128, copy=True)
+        values = np.array(dataset[()], dtype=np.complex128, copy=True)
+        site_tensors[site] = BandedTensor(values, tuple(dataset.attrs["banded_offsets"])) if "banded_offsets" in dataset.attrs else values
     return site_tensors
 
 

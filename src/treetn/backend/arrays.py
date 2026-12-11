@@ -25,6 +25,10 @@ def array_module(*vals: object) -> Any:
     return np
 
 
+def array_backend(val: object) -> ResolvedBackendName:
+    return "cupy" if is_cupy_array(val) else "numpy"
+
+
 def to_numpy(val: object, *, dtype: object | None = None) -> np.ndarray:
     return np.asarray(val.get() if is_cupy_array(val) else val, dtype=dtype)
 
@@ -38,4 +42,4 @@ def array_to_backend(val: object, backend: ResolvedBackendName, *, dtype: object
     raise ValueError(f"Expected a resolved backend ('numpy' or 'cupy'), got {backend!r}.")
 
 
-__all__ = ["Array", "array_module", "is_cupy_array", "array_to_backend", "to_numpy"]
+__all__ = ["Array", "array_module", "array_backend", "is_cupy_array", "array_to_backend", "to_numpy"]

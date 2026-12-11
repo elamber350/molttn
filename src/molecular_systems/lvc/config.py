@@ -1,10 +1,11 @@
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from chain_mapping.shared import is_label
 from treetn import validate
 
-from .layout import RouterLayout
 from .system import ElectronicSystem
 
 
@@ -58,6 +59,79 @@ class ChiProfile:
         return _chi_taper(validate(n_bonds, dtype=int, ge=1, name="n_bonds"), chi_max=self.chi_max, chi_min=self.chi_min, center=self.center, sharpness=self.sharpness)
 
 
+OBBDimProf = int | tuple[tuple[int, int], ...] | ChiProfile
+
+
+def _normalize_obb_dim_prof(prof: OBBDimProf, name: str) -> OBBDimProf:
+    """Validate one chain's OBB dimensions: an int, (first_index, dim) steps starting at index 0, or a ChiProfile."""
+    if isinstance(prof, ChiProfile):
+        return prof
+    if isinstance(prof, (list, tuple)):
+        steps = tuple((validate(first, dtype=int, ge=0, name=f"{name} first_index"), validate(dim, dtype=int, ge=1, name=name)) for first, dim in prof)
+        if not steps or steps[0][0] != 0 or any(a >= b for (a, _), (b, _) in zip(steps, steps[1:])):
+            raise ValueError(f"{name} steps must start at index 0 with strictly increasing first indices.")
+        return steps
+    return validate(prof, dtype=int, ge=1, name=name)
+
+
+@dataclass(frozen=True)
+class RouterLayout:
+    """Scalar routers between the electronic root and its bath chains.
+
+    'tree' maps router names to sequences of children: strings are chain coordinates, and dictionaries define child routers.
+    Both can appear in the same sequence.
+    Chains whose coordinates appear nowhere attach to the root.
+    The declared tree is used directly; empty routers are omitted.
+    """
+
+    tree: Mapping = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.routers()
+        self.router_of_coord()
+
+    def routers(self) -> dict[str, tuple[str, ...]]:
+        """Return every declared router with its ancestors, outermost first."""
+        out = {}
+
+        def walk(tree, ancestors):
+            if not isinstance(tree, Mapping):
+                raise ValueError("A router tree must map router names to child sequences.")
+            for name, members in tree.items():
+                if not is_label(name):
+                    raise ValueError("Router names must be labels of letters, digits and underscores.")
+                if name in out:
+                    raise ValueError(f"Router {name} appears more than once.")
+                if not isinstance(members, (tuple, list)):
+                    raise ValueError(f"Router {name} children must be a sequence of chain strings and router dictionaries.")
+                out[name] = ancestors
+                for child in members:
+                    if isinstance(child, Mapping):
+                        walk(child, (*ancestors, name))
+                    elif not isinstance(child, str):
+                        raise ValueError(f"Router {name} children must be chain strings or router dictionaries.")
+
+        walk(self.tree, ())
+        return out
+
+    def router_of_coord(self) -> dict[str, str]:
+        """Return the declared router of each listed coordinate."""
+        out = {}
+
+        def walk(tree):
+            for name, members in tree.items():
+                for child in members:
+                    if isinstance(child, Mapping):
+                        walk(child)
+                    else:
+                        if child in out:
+                            raise ValueError(f"Coordinate {child} appears in more than one router.")
+                        out[child] = name
+
+        walk(self.tree)
+        return out
+
+
 @dataclass(frozen=True, kw_only=True)
 class TTNConfig:
     """Tree layout, bond dimensions, Fock dimensions and maximum chain lengths.
@@ -68,6 +142,9 @@ class TTNConfig:
     'router_layout=RouterLayout()' attaches every chain to the root. Each router uses its own
     'router_chi_by_router' entry, else its nearest named ancestor's, else '*'; every router must be covered.
     Fock dims are initial dims; ChainGrowth and FockGrowth control adaptive growth.
+    Optimized boson basis (OBB): the first 'obb_len_by_coord' sites of each chain (default 0; any count past the chain's end splits
+    every site) get a leaf whose bond, the site's optimized local basis, follows the Fock dimension up to the OBB dimension from 'obb_dim_prof_by_coord':
+    an int, (first_index, dim) steps such as ((0, 128), (20, 64)), or a ChiProfile tapered over the split sites. Pass {} for both to disable it.
     Model-dependent checks run during assembly.
     """
 
@@ -76,6 +153,8 @@ class TTNConfig:
     chain_max_len_by_coord: dict[str, int]
     fock_dim_prof_by_coord: dict[str, tuple[int, ...]]
     chi_prof_by_coord: dict[str, ChiProfile]
+    obb_len_by_coord: dict[str, int]
+    obb_dim_prof_by_coord: dict[str, OBBDimProf]
 
     def __post_init__(self) -> None:
         if not isinstance(self.router_layout, RouterLayout):
@@ -85,17 +164,21 @@ class TTNConfig:
         max_len_by_coord = {key: validate(value, dtype=int, ge=1, name=f"chain_max_len_by_coord[{key}]") for key, value in self.chain_max_len_by_coord.items()}
         profs = {key: _normalize_fock_dim_prof(prof, f"fock_dim_prof_by_coord[{key}]") for key, prof in self.fock_dim_prof_by_coord.items()}
         router_dims = {key: validate(value, dtype=int, ge=1, name=f"router_chi_by_router[{key}]") for key, value in self.router_chi_by_router.items()}
+        obb_lens = {key: validate(value, dtype=int, ge=0, name=f"obb_len_by_coord[{key}]") for key, value in self.obb_len_by_coord.items()}
+        obb_dim_profs = {key: _normalize_obb_dim_prof(prof, f"obb_dim_prof_by_coord[{key}]") for key, prof in self.obb_dim_prof_by_coord.items()}
         for name, vals in (
             ("chain_max_len_by_coord", max_len_by_coord),
             ("fock_dim_prof_by_coord", profs),
             ("router_chi_by_router", router_dims),
             ("chi_prof_by_coord", dict(self.chi_prof_by_coord)),
+            ("obb_len_by_coord", obb_lens),
+            ("obb_dim_prof_by_coord", obb_dim_profs),
         ):
             object.__setattr__(self, name, vals)
 
     def validate(self, system: ElectronicSystem) -> None:
         """Check system-dependent router names, dimensions and coordinates."""
-        for name in ("chain_max_len_by_coord", "fock_dim_prof_by_coord", "chi_prof_by_coord"):
+        for name in ("chain_max_len_by_coord", "fock_dim_prof_by_coord", "chi_prof_by_coord", "obb_len_by_coord", "obb_dim_prof_by_coord"):
             extra = set(getattr(self, name)) - set(system.coords) - {"*"}
             if extra:
                 raise ValueError(f"Unknown coordinates in {name}: {sorted(extra)}.")
@@ -103,6 +186,9 @@ class TTNConfig:
             missing = [] if "*" in getattr(self, name) else [coord for coord in system.coords if coord not in getattr(self, name)]
             if missing:
                 raise ValueError(f"{name} must set '*' or cover these coordinates: {missing}.")
+        missing = [coord for coord in system.coords if self.obb_len(coord) > 0 and coord not in self.obb_dim_prof_by_coord and "*" not in self.obb_dim_prof_by_coord]
+        if missing:
+            raise ValueError(f"obb_dim_prof_by_coord must set '*' or cover these split coordinates: {missing}.")
         extra = set(self.router_layout.router_of_coord()) - set(system.coords)
         if extra:
             raise ValueError(f"Unknown coordinates in router_layout: {sorted(extra)}.")
@@ -121,6 +207,24 @@ class TTNConfig:
     def chi_prof(self, anchor: str) -> ChiProfile:
         """Return the anchor's bond prof, else the '*' entry."""
         return self.chi_prof_by_coord[anchor if anchor in self.chi_prof_by_coord else "*"]
+
+    def obb_len(self, anchor: str) -> int:
+        """Return the anchor's number of OBB-split sites, else the '*' entry, else 0."""
+        return self.obb_len_by_coord.get(anchor, self.obb_len_by_coord.get("*", 0))
+
+    def obb_dim_by_site(self, anchor: str, sites: tuple[str, ...]) -> dict[str, int]:
+        """Return the OBB dimension of each split site among the anchor's chain 'sites' (empty when the chain is not split)."""
+        n = min(self.obb_len(anchor), len(sites))
+        if n == 0:
+            return {}
+        prof = self.obb_dim_prof_by_coord[anchor if anchor in self.obb_dim_prof_by_coord else "*"]
+        if isinstance(prof, ChiProfile):
+            dims = prof.dims(n)
+        elif isinstance(prof, tuple):
+            dims = [next(dim for first, dim in reversed(prof) if first <= i) for i in range(n)]
+        else:
+            dims = [prof] * n
+        return dict(zip(sites[:n], dims))
 
     def fock_dims(self, anchor: str, chain_len: int) -> tuple[int, ...]:
         """Expand the anchor's Fock prof (else the '*' entry) to 'chain_len' sites by repeating its final entry."""

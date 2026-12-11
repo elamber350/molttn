@@ -1,5 +1,6 @@
 from collections import deque
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from functools import partial
 from time import perf_counter
 
@@ -7,6 +8,7 @@ import numpy as np
 
 from ..algorithms.tree1tdvp import sweep
 from ..backend import BackendName, array_module, resolve_backend
+from ..backend.memory import _GPUMemoryRecorder
 from ..backend.selection import _report_backend
 from ..networks import TreeTNO, TreeTNS, validate_tns_tno_compatibility
 from ..networks._validation import _validate_site_ops
@@ -17,6 +19,9 @@ from ..networks.topology import Site
 from ._validation import resolve_evolve_times, resolve_step_times
 from .results import EvolutionRun
 from .schmidt import _SchmidtRecorder
+
+# Per-step run diagnostics recorded next to the measurements (wall time, GPU memory); not physical observables.
+STEP_DIAGNOSTIC_LABELS = ("step_seconds", "gpu_peak_gib", "gpu_used_gib", "gpu_pool_gib")
 
 
 def evolve(
@@ -35,6 +40,7 @@ def evolve(
     sites_to_record_phys_dims: Sequence[Site] = (),
     backend: BackendName = "auto",
     show_progress: bool = True,
+    gpu_peak_every: int = 10,
 ) -> EvolutionRun:
     """Time-evolve a TreeTNS.
 
@@ -46,16 +52,20 @@ def evolve(
         schmidt_times: Times at which to record bond Schmidt spectra.
         imaginary_time: Whether to use imaginary-time propagation.
         normalize_after_step: Whether to normalize the TreeTNS after each sweep (for imaginary-time propagation).
-        update_tdep_ham: Callback update_tdep_ham(tno, time) that sets the time-dependence of the Hamiltonian.
+        update_tdep_ham: Callback update_tdep_ham(tno, time) that sets the time-dependence of the Hamiltonian; it may edit tensors in place.
             During timesteps the time is set to the midpoint of current and previous times for second-order accuracy.
             Also called initially and at endpoints so that measurements of H (i.e. the energy) are correct and checkpoints contain psi(t) and H(t) rather than H(t-dt/2).
         adaptive_basis_hook: Callback invoked before each sweep with the latest measurements. Intended use is updating the state and Hamiltonian to adapt the basis.
             Return True to rebuild measurement operators. Virtual bond growth recanonicalizes and rebuilds environments.
+            Changed TNO tensors must be new arrays, not in-place edits, since their banded forms are cached.
         after_step_hook: Callback invoked after each sweep on current EvolutionRun. Intended use is checkpointing and writing.
         after_step_hook_times: Times at which to invoke after_step_hook. None invokes it after every sweep.
         sites_to_record_phys_dims: Sites whose current dimensions are saved as 'phys_dim_<site>' measurements.
         backend: Array backend to use. The resolved backend is always printed.
         show_progress: Whether to print per-step timing and a rolling remaining-time estimate.
+        gpu_peak_every: On CuPy, record the peak live GPU memory during every this-many-th sweep ('gpu_peak_gib', NaN on other steps); 0 disables.
+            The peak uses a CuPy allocation hook costing ~1-4% of a tracked step, hence the default 10.
+            Every step also records 'step_seconds' (basis growth + sweep) and, on CuPy, 'gpu_used_gib' (live after the step) and 'gpu_pool_gib' (reserved by CuPy).
 
     Returns:
         EvolutionRun object.
@@ -73,6 +83,7 @@ def evolve(
             topology = tno.topology
             shapes = {site: tensor.shape for site, tensor in tno.site_tensors.items()}
             update_tdep_ham(tno, time)
+            tno._sparse_form_cache.clear()
             if tno.topology != topology or shapes != {site: tensor.shape for site, tensor in tno.site_tensors.items()}:
                 raise ValueError("update_tdep_ham must preserve topology and tensor shapes.")
             validate_tns_tno_compatibility(tns, tno)
@@ -83,6 +94,7 @@ def evolve(
     validate_tns_tno_compatibility(tns, tno)
     tns.canonicalize()
     awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
+    term_counts: dict[tuple[Site, str], int] = {}
     root = tns.topology.root
 
     # Initialize measurement buffer for each site operator
@@ -93,11 +105,19 @@ def evolve(
             raise ValueError(f"Invalid or duplicate physical-dimension measurement for {site!r}.")
         measurement_hist_by_label[label] = []
 
+    gpu_memory = _GPUMemoryRecorder() if backend == "cupy" else None
+    measurement_hist_by_label["step_seconds"] = []
+    if gpu_memory is not None:
+        measurement_hist_by_label.update(gpu_peak_gib=[], gpu_used_gib=[], gpu_pool_gib=[])
+
     times: list[float] = [evolve_times[0]]
 
     # Reusable "compute each site operator EV, energy, and norm then append to each buffer" routine
-    def measure() -> dict[str, complex]:
+    def measure(step_seconds: float = np.nan, gpu_peak_gib: float = np.nan) -> dict[str, complex]:
         vals = compute_site_op_expect_vals(tns, site_ops)
+        vals["step_seconds"] = step_seconds
+        if gpu_memory is not None:
+            vals.update(gpu_peak_gib=gpu_peak_gib, gpu_used_gib=gpu_memory.used_gib(), gpu_pool_gib=gpu_memory.pool_gib())
         vals["energy"] = complex(awa_child_env_by_site[root].item())
         vals["norm"] = float(array_module(tns.site_tensors[root]).linalg.norm(tns.site_tensors[root]).item())
         vals.update({f"phys_dim_{site}": tns.site_tensors[site].shape[-1] for site in sites_to_record_phys_dims})
@@ -147,7 +167,12 @@ def evolve(
             set_ham_time((current_time + next_time) / 2.0)
             awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
 
-        tns, awa_child_env_by_site = sweep(tns, tno, dt, awa_child_env_by_site=awa_child_env_by_site, on_bond_return=partial(schmidt_recorder.record, next_time) if record_schmidt else None)
+        track_peak = gpu_memory is not None and gpu_peak_every > 0 and step % gpu_peak_every == 0
+        with gpu_memory.track_peak() if track_peak else nullcontext():
+            tns, awa_child_env_by_site = sweep(
+                tns, tno, dt, awa_child_env_by_site=awa_child_env_by_site, on_bond_return=partial(schmidt_recorder.record, next_time) if record_schmidt else None, term_counts=term_counts
+            )
+        gpu_peak_gib = gpu_memory.peak_gib() if track_peak else np.nan
 
         if record_schmidt:
             next_schmidt_idx += 1
@@ -159,7 +184,7 @@ def evolve(
             set_ham_time(next_time)
             awa_child_env_by_site = _compute_awa_child_envs(tns, tno)
         times.append(next_time)
-        latest_measurements = measure()
+        latest_measurements = measure(perf_counter() - step_started, gpu_peak_gib)
 
         # Update EvolutionRun when after step hook needs it
         if after_step_hook is not None and (after_step_hook_time_set is None or next_time in after_step_hook_time_set):

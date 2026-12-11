@@ -4,7 +4,7 @@ from functools import reduce
 
 import numpy as np
 
-from treetn.networks import TreeTNO, TreeTNS
+from treetn.networks import BandedTensor, TreeTNO, TreeTNS
 
 
 def kron_all(factors: list[np.ndarray]) -> np.ndarray:
@@ -52,7 +52,8 @@ def dense_matrix_from_tno(tno: TreeTNO) -> np.ndarray:
             return topo.children_of(site)
 
         def _tensor(site: str) -> np.ndarray:
-            return np.asarray(tno.site_tensors[site], dtype=np.complex128)
+            tensor = tno.site_tensors[site]
+            return np.asarray(tensor.todense() if isinstance(tensor, BandedTensor) else tensor, dtype=np.complex128)
 
         root = topo.root
     else:

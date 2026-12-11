@@ -5,6 +5,7 @@ from .lvc import EXPORTS as _LVC_EXPORTS
 EXPORTS = {
     "ChainGrowth": ".bath_chains.adaptive",
     "FockGrowth": ".bath_chains.adaptive",
+    "best_cholesky_blocks": ".bath_chains.ordering",
     **{name: f".lvc{module}" for name, module in _LVC_EXPORTS.items()},
 }
 

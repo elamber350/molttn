@@ -32,6 +32,7 @@ htmlcov/
 
 # Generated script outputs; input coefficient files stay tracked.
 scripts/**/info.txt
+scripts/**/output.txt
 scripts/**/*.png
 scripts/**/absorption/
 scripts/**/emission/

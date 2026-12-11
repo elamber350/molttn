@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -26,7 +27,7 @@ class BathConfig:
     temp_K: float
     n_coeffs: int | Mapping[str, int] = 600
     therm_freq_window_cm1_by_coord: dict[str, tuple[float | None, float | None]]
-    gauge: str = "cholesky_lower"
+    gauge: str = "cholesky"
     rtol: float = SD_MATRIX_RTOL
 
     def __post_init__(self) -> None:
@@ -57,6 +58,23 @@ def correlation_mask(coords: Sequence[str], correlation_blocks: tuple[tuple[str,
     return allowed
 
 
+def windowed_therm_sds(sd_mat: SDMatrix, config: BathConfig, blocks: tuple[tuple[str, ...], ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return thermal frequencies, their quadrature weights and the correlation-projected thermal SDs before and after windowing."""
+    if len(sd_mat.freqs) < 2:
+        raise ValueError("Trapezoidal quadrature requires at least two frequencies.")
+    gaps = np.diff(sd_mat.freqs)
+    trapezoid_weights = (np.concatenate((gaps, [0.0])) + np.concatenate(([0.0], gaps))) / 2
+    correlation_masked_sds = sd_mat.vals * correlation_mask(sd_mat.coords, blocks)[:, :, None]
+    freqs, source_indices, factor = therm_freqs(sd_mat.freqs, config.temp_K)
+    full_therm_sds = correlation_masked_sds[:, :, source_indices] * factor
+    freq_weights = trapezoid_weights[source_indices]
+    # Zero-frequency becomes interior for the thermofield grid
+    freq_weights[freqs == 0] = 2 * trapezoid_weights[0]
+    bounds = np.array([config.window_cm1(coord) for coord in sd_mat.coords]) / HARTREE_TO_CM1
+    inside = (freqs >= bounds[:, 0, None]) & (freqs <= bounds[:, 1, None])
+    return freqs, freq_weights, full_therm_sds, full_therm_sds * (inside[:, None, :] & inside[None, :, :])
+
+
 def generate_bath(
     sd_mat: SDMatrix,
     config: BathConfig,
@@ -66,6 +84,7 @@ def generate_bath(
     overwrite: bool = True,
     plot: bool = True,
     export_sds: bool = False,
+    extra_metadata: Mapping[str, Any] | None = None,
 ) -> Bath:
     """Generate, save and return a Bath, with plots and optional SD exports.
 
@@ -75,6 +94,7 @@ def generate_bath(
     Outputs are overwritten by default; 'overwrite=False' protects 'bath.hdf5'.
     'plot=False' skips plots.
     'output_dir=None' returns the Bath without writing files/plots.
+    'extra_metadata' (JSON-serializable) is added to the bath metadata, e.g. the chain sizing a Cholesky order was optimized for.
     """
     coords = sd_mat.coords
     blocks = normalize_correlation_blocks(coords, correlation_blocks)
@@ -84,22 +104,9 @@ def generate_bath(
         named |= set(n_coeffs)
     if not named <= set(coords):
         raise ValueError(f"Unknown coordinates in the chain configuration: {sorted(named - set(coords))}.")
-    if len(sd_mat.freqs) < 2:
-        raise ValueError("Trapezoidal quadrature requires at least two frequencies.")
-    gaps = np.diff(sd_mat.freqs)
-    trapezoid_weights = (np.concatenate((gaps, [0.0])) + np.concatenate(([0.0], gaps))) / 2
     coord_indices = {coord: i for i, coord in enumerate(coords)}
-    correlation_masked_sds = sd_mat.vals * correlation_mask(coords, blocks)[:, :, None]
-    freqs, source_indices, factor = therm_freqs(sd_mat.freqs, config.temp_K)
-    full_therm_sds = correlation_masked_sds[:, :, source_indices] * factor
-    freq_weights = trapezoid_weights[source_indices]
-    # Zero-frequency becomes interior for the thermofield grid
-    freq_weights[freqs == 0] = 2 * trapezoid_weights[0]
-
+    freqs, freq_weights, full_therm_sds, therm_sds = windowed_therm_sds(sd_mat, config, blocks)
     windows = {coord: config.window_cm1(coord) for coord in coords}
-    bounds = np.array(list(windows.values())) / HARTREE_TO_CM1
-    inside = (freqs >= bounds[:, 0, None]) & (freqs <= bounds[:, 1, None])
-    therm_sds = full_therm_sds * (inside[:, None, :] & inside[None, :, :])
 
     factors = np.zeros_like(therm_sds)
     for block in blocks:
@@ -116,13 +123,16 @@ def generate_bath(
         "freq_min": float(sd_mat.freqs[sd_mat.freqs > 0][0]),
         "freq_max": float(sd_mat.freqs[-1]),
         "factor_rtol": config.rtol,
-        "correlation_projection_max": float(np.max(np.abs(sd_mat.vals - correlation_masked_sds))),
+        "correlation_projection_max": float(np.max(np.abs(sd_mat.vals * ~correlation_mask(coords, blocks)[:, :, None]))),
         "factor_residual_max": float(np.max(np.abs(therm_sds - np.pi * np.einsum("ikf,jkf->ijf", factors, factors)))),
         "factor_order": [coord for block in blocks for coord in block],
         "requested_n_coeffs": dict(n_coeffs) if isinstance(n_coeffs, Mapping) else n_coeffs,
         "freq_windows_cm1": {coord: [float(bound) if np.isfinite(bound) else None for bound in window] for coord, window in windows.items()},
         "sd_metadata": sd_mat.metadata,
     }
+    if clash := set(extra_metadata or {}) & set(metadata):
+        raise ValueError(f"extra_metadata keys {sorted(clash)} are already set by generate_bath.")
+    metadata.update(extra_metadata or {})
     bath = Bath(chains, metadata=metadata, correlation_blocks=blocks)
     if output_dir is None:
         return bath

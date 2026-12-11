@@ -1,15 +1,17 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
+from chain_mapping.chain_coeffs.coefficients import ChainCoeffs
 from treetn import validate
-from treetn.backend import array_module
-from treetn.networks import TreeTNO, TreeTNS, embed_chi, zero_pad_tensor_axis
+from treetn.backend import array_backend
+from treetn.networks import BandedTensor, TreeTNO, TreeTNS, embed_chi, tno_tensor_to_backend, zero_pad_tensor_axis
 from treetn.networks.topology import Site
 
-from .layout import ChainBranch
-from .observables import fock_edge_label, fock_occ_label
+from .branch import ChainBranch
+from .operators import fock_edge_label, fock_occ_label
 
 # dict[str, complex] is dict mapping measurement label to latest measurement value
 Hook = Callable[[TreeTNS, TreeTNO, dict[str, complex]], bool]
@@ -34,30 +36,29 @@ class FockGrowth:
 
 @dataclass(frozen=True, kw_only=True)
 class ChainGrowth:
-    """Start each chain with 'init_len' active sites and activate up to 'step' more when the occupation
-    'offset' sites before the active tail exceeds 'thresh'.
+    """Start each chain with 'init_len' active sites and activate up to 'step' more when the occupation 'offset' sites before the active tail exceeds 'thresh'.
 
-    Chains with long-range profiles also start with enough sites to capture at least 'lrc_prof_cap_frac'
-    of each profile's summed squared coupling (0 to 1, inclusive); None disables that adjustment.
+    Chains with long-range profiles also start with enough sites that each profile's squared weight beyond them is at most
+    'lrc_tail_tol' (0 to 1, inclusive) times its coordinate's total squared coupling; None disables that adjustment.
     """
 
     init_len: int
-    lrc_prof_cap_frac: float | None
+    lrc_tail_tol: float | None
     thresh: float
     offset: int
     step: int
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "init_len", validate(self.init_len, dtype=int, ge=1, name="ChainGrowth.init_len"))
-        if self.lrc_prof_cap_frac is not None:
-            object.__setattr__(self, "lrc_prof_cap_frac", validate(self.lrc_prof_cap_frac, ge=0, le=1, name="ChainGrowth.lrc_prof_cap_frac"))
+        if self.lrc_tail_tol is not None:
+            object.__setattr__(self, "lrc_tail_tol", validate(self.lrc_tail_tol, ge=0, le=1, name="ChainGrowth.lrc_tail_tol"))
         object.__setattr__(self, "thresh", validate(self.thresh, gt=0, lt=1, name="ChainGrowth.thresh"))
         object.__setattr__(self, "offset", validate(self.offset, dtype=int, ge=0, name="ChainGrowth.offset"))
         object.__setattr__(self, "step", validate(self.step, dtype=int, ge=1, name="ChainGrowth.step"))
 
 
 def make_fock_grow_hook(
-    w_factory_by_site: Mapping[Site, Callable[[int], np.ndarray]],
+    w_factory_by_site: Mapping[Site, Callable[[int], BandedTensor]],
     fock_growth: FockGrowth | None,
     *,
     min_dim_by_site: Mapping[Site, int] | None = None,
@@ -74,7 +75,7 @@ def make_fock_grow_hook(
             if measurements[fock_edge_label(site, fock_edge_offset=fock_growth.offset)].real > fock_growth.thresh and tensor.shape[-1] >= min_dim_by_site.get(site, 0):
                 new_dim = tensor.shape[-1] + fock_growth.step
                 states[site] = zero_pad_tensor_axis(tensor, axis=-1, new_dim=new_dim)
-                ops[site] = array_module(tensor).asarray(builder(new_dim))
+                ops[site] = tno_tensor_to_backend(builder(new_dim), array_backend(tensor))
         tns.site_tensors.update(states)
         tno.site_tensors.update(ops)
         return bool(states)
@@ -82,16 +83,33 @@ def make_fock_grow_hook(
     return grow
 
 
-def initial_chain_lengths(branches: Sequence[ChainBranch], *, chain_init_len: int, lrc_prof_cap_frac: float | None) -> dict[str, int]:
-    """Active sites per branch: 'chain_init_len', or for branches with LRC profiles the fewest sites capturing at least 'lrc_prof_cap_frac' of each profile's sum of squared coefficients."""
+def coupling_totals(chains: Iterable[ChainCoeffs]) -> dict[str, float]:
+    """Total squared coupling of each coordinate: kappa^2 of its own chain plus its long-range profiles on every other chain.
+
+    By the coupling sum rule this is (1/pi) int J_aa in every gauge, up to chain truncation.
+    """
+    totals = defaultdict(float)
+    for coeffs in chains:
+        totals[coeffs.anchor] += float(coeffs.nnc_prof[0]) ** 2
+        for coord, lrc_prof in zip(coeffs.lrc_coords, coeffs.lrc_profs, strict=True):
+            totals[coord] += float(np.sum(np.square(lrc_prof)))
+    return dict(totals)
+
+
+def lrc_prof_len(lrc_prof, total: float, tol: float) -> int:
+    """Fewest leading sites leaving at most 'tol * total' of the profile's squared weight beyond them."""
+    tail = np.cumsum(np.square(lrc_prof)[::-1])[::-1]
+    return int(np.count_nonzero(tail > tol * total))
+
+
+def initial_chain_lengths(branches: Sequence[ChainBranch], *, chain_init_len: int, lrc_tail_tol: float | None) -> dict[str, int]:
+    """Active sites per branch: 'chain_init_len', extended until each long-range profile's squared weight beyond the active sites is at most 'lrc_tail_tol' times its coordinate's total squared coupling."""
+    totals = coupling_totals(branch.coeffs for branch in branches)
     lengths = {}
     for branch in branches:
-        n = len(branch.sites)
-        length = chain_init_len
-        for lrc_prof in branch.coeffs.lrc_profs if lrc_prof_cap_frac is not None else ():
-            tail = np.cumsum(lrc_prof[::-1] ** 2)[::-1]
-            length = max(length, int(np.count_nonzero(tail > (1 - lrc_prof_cap_frac) * tail[0])))
-        lengths[branch.anchor] = min(length, n)
+        coeffs = branch.coeffs
+        lrc_lens = [lrc_prof_len(lrc_prof, totals[coord], lrc_tail_tol) for coord, lrc_prof in zip(coeffs.lrc_coords, coeffs.lrc_profs, strict=True)] if lrc_tail_tol is not None else []
+        lengths[branch.anchor] = min(max([chain_init_len, *lrc_lens]), len(branch.sites))
     return lengths
 
 
@@ -108,7 +126,7 @@ def initial_chain_fock_dims(branches: Sequence[ChainBranch], lengths: Mapping[st
 
 def make_chain_grow_hook(
     branches: Sequence[ChainBranch],
-    w_factory_by_site: Mapping[Site, Callable[[int], np.ndarray]],
+    w_factory_by_site: Mapping[Site, Callable[[int], BandedTensor]],
     chain_growth: ChainGrowth,
     *,
     requested_chi_by_bond: dict[tuple[Site, Site], int],
@@ -125,7 +143,7 @@ def make_chain_grow_hook(
                 for i in range(active, min(active + chain_growth.step, len(branch.sites))):
                     site, dim = branch.sites[i], branch.fock_dims[i]
                     tns.site_tensors[site] = zero_pad_tensor_axis(tns.site_tensors[site], axis=-1, new_dim=dim)
-                    tno.site_tensors[site] = array_module(tno.site_tensors[site]).asarray(w_factory_by_site[site](dim))
+                    tno.site_tensors[site] = tno_tensor_to_backend(w_factory_by_site[site](dim), array_backend(tns.site_tensors[site]))
                 grown = True
         if grown:
             tns.site_tensors.update(embed_chi(tns, requested_chi_by_bond=requested_chi_by_bond).site_tensors)

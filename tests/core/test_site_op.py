@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from tests._dense_tree_helpers import dense_state_from_tns
 from treetn import SiteOp, TreeTNO, TreeTNS, TreeTopology, compute_site_op_expect_vals, embed_chi, evolve
 from treetn.networks._validation import _validate_site_ops
 from treetn.networks.measurements import _resolve_site_ops
@@ -26,34 +27,17 @@ def _build_three_site_state() -> TreeTNS:
     )
 
 
-def _dense_three_site_state(tns: TreeTNS) -> np.ndarray:
-    state = np.einsum(
-        "abcs,bt,cu->astu",
-        tns.site_tensors["root"],
-        tns.site_tensors["left"],
-        tns.site_tensors["right"],
-    )
-    return np.squeeze(state, axis=0)
-
-
 def _dense_expectation(state: np.ndarray, matrix: np.ndarray, axis: int) -> complex:
-    operator: np.ndarray | None = None
+    operator = np.array([[1.0]], dtype=np.complex128)
     for axis_idx, dim in enumerate(state.shape):
-        factor = matrix if axis_idx == axis else np.eye(dim, dtype=np.complex128)
-        operator = factor if operator is None else np.kron(operator, factor)
-    assert operator is not None
+        operator = np.kron(operator, matrix if axis_idx == axis else np.eye(dim, dtype=np.complex128))
     flat = state.reshape(-1)
     return complex(np.vdot(flat, operator @ flat))
 
 
 def _build_small_problem() -> tuple[TreeTNS, TreeTNO]:
-    topology = TreeTopology.from_bonds(
-        sites=("root", "leaf"),
-        bonds=(("root", "leaf"),),
-        root="root",
-    )
+    topology = TreeTopology.from_bonds(sites=("root", "leaf"), bonds=(("root", "leaf"),), root="root")
     rng = np.random.default_rng(7)
-
     tns = TreeTNS(
         topology=topology,
         site_tensors={
@@ -61,183 +45,101 @@ def _build_small_problem() -> tuple[TreeTNS, TreeTNO]:
             "leaf": rng.normal(size=(2, 2)) + 1j * rng.normal(size=(2, 2)),
         },
     )
-
     z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128)
     x = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
-    tno = TreeTNO(
-        topology=topology,
-        site_tensors={
-            "root": np.reshape(z, (1, 1, 2, 2)),
-            "leaf": np.reshape(x, (1, 2, 2)),
-        },
-    )
+    tno = TreeTNO(topology=topology, site_tensors={"root": z.reshape(1, 1, 2, 2), "leaf": x.reshape(1, 2, 2)})
     return tns, tno
 
 
-def _uniform_requested_chi(tns: TreeTNS, dim: int) -> dict[tuple[str, str], int]:
-    return {bond: int(dim) for bond in tns.topology.bonds()}
+def _has_cupy() -> bool:
+    try:
+        import cupy
+
+        return int(cupy.cuda.runtime.getDeviceCount()) > 0
+    except Exception:
+        return False
 
 
-def test_compute_site_op_expect_vals_matches_dense_expectation_for_one_root_spec() -> None:
+def test_compute_site_op_expect_vals_matches_dense_including_projection() -> None:
     tns = _build_three_site_state()
-    state = _dense_three_site_state(tns)
-    matrix = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
-    spec = SiteOp(label="root_x", site="root", matrix=matrix)
-
-    measured = compute_site_op_expect_vals(tns, [spec])[spec.label]
-    expected = _dense_expectation(state, matrix, axis=0)
-
-    assert np.allclose(measured, expected)
-
-
-def test_compute_site_op_expect_vals_matches_dense_expectation_for_one_leaf_spec() -> None:
-    tns = _build_three_site_state()
-    state = _dense_three_site_state(tns)
-    matrix = np.array(
-        [[1.0, 2.0 - 1.0j], [3.0 + 0.5j, 4.0]],
-        dtype=np.complex128,
-    )
-    spec = SiteOp(label="right_op", site="right", matrix=matrix)
-
-    measured = compute_site_op_expect_vals(tns, [spec])[spec.label]
-    expected = _dense_expectation(state, matrix, axis=2)
-
-    assert np.allclose(measured, expected)
-
-
-def test_compute_site_op_expect_vals_matches_dense_expectation_for_multiple_specs_on_one_site() -> None:
-    tns = _build_three_site_state()
-    tns.site_tensors["root"] *= 2.5
-    state = _dense_three_site_state(tns)
-    matrices = (
-        np.eye(2, dtype=np.complex128),
-        np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128),
-        np.array(
-            [[1.0, 2.0 - 1.0j], [3.0 + 0.5j, 4.0]],
-            dtype=np.complex128,
-        ),
-    )
-    specs = [
-        SiteOp(label=f"root_op_{idx}", site="root", matrix=matrix)
-        for idx, matrix in enumerate(matrices)
-    ]
-
-    measured = compute_site_op_expect_vals(tns, specs)
-
-    for spec, matrix in zip(specs, matrices):
-        expected = _dense_expectation(state, matrix, axis=0)
-        assert np.allclose(measured[spec.label], expected)
-
-
-def test_compute_site_op_expect_vals_reports_raw_val_for_non_unit_state() -> None:
-    tns = _build_three_site_state()
-    tns.site_tensors["root"] *= 2.5
-    state = _dense_three_site_state(tns)
-    matrix = np.array([[1.0, 0.0], [0.0, 0.0]], dtype=np.complex128)
-    spec = SiteOp(label="proj", site="right", matrix=matrix)
-
-    measured = compute_site_op_expect_vals(tns, [spec])[spec.label]
-    expected = _dense_expectation(state, matrix, axis=2)
-
-    assert np.allclose(measured, expected)
-
-
-def test_compute_site_op_expect_vals_projects_onto_selected_basis_state() -> None:
-    tns = _build_three_site_state()
-    state = _dense_three_site_state(tns)
+    tns.site_tensors["root"] *= 2.5  # Non-unit norm checks unnormalized raw expectation values.
+    state = dense_state_from_tns(tns).reshape(2, 2, 2)
     projected = state.copy()
     projected[1] = 0.0
-    matrix = np.array([[0.0, 0.0], [0.0, 1.0]], dtype=np.complex128)
-    specs = [
-        SiteOp(label="plain", site="right", matrix=matrix),
-        SiteOp(label="joint", site="right", matrix=matrix, project_onto=("root", 0)),
-        SiteOp(label="conditional", site="right", matrix=matrix, normalize_expect_vals=True, project_onto=("root", 0)),
-    ]
 
+    x = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
+    non_herm = np.array([[1.0, 2.0 - 1.0j], [3.0 + 0.5j, 4.0]], dtype=np.complex128)
+    proj = np.array([[0.0, 0.0], [0.0, 1.0]], dtype=np.complex128)
+    specs = [
+        SiteOp("root_id", "root", np.eye(2, dtype=np.complex128)),
+        SiteOp("root_x", "root", x),
+        SiteOp("right_op", "right", non_herm),
+        SiteOp("right_joint", "right", proj, project_onto=("root", 0)),
+        SiteOp("right_cond", "right", proj, normalize_expect_vals=True, project_onto=("root", 0)),
+    ]
     measured = compute_site_op_expect_vals(tns, specs)
 
-    assert list(measured) == ["plain", "joint", "conditional"]
-    assert np.allclose(measured["plain"], _dense_expectation(state, matrix, axis=2))
-    assert np.allclose(measured["joint"], _dense_expectation(projected, matrix, axis=2))
-    assert np.allclose(measured["conditional"], measured["joint"] / np.vdot(projected, projected))
+    assert list(measured) == [s.label for s in specs]
+    np.testing.assert_allclose(measured["root_id"], _dense_expectation(state, np.eye(2), 0))
+    np.testing.assert_allclose(measured["root_x"], _dense_expectation(state, x, 0))
+    np.testing.assert_allclose(measured["right_op"], _dense_expectation(state, non_herm, 2))
+    np.testing.assert_allclose(measured["right_joint"], _dense_expectation(projected, proj, 2))
+    np.testing.assert_allclose(measured["right_cond"], measured["right_joint"] / np.vdot(projected, projected))
 
 
-def test_validate_site_ops_rejects_invalid_project_onto() -> None:
+def test_validate_site_ops_rejects_invalid_specs() -> None:
     tns = _build_three_site_state()
-    spec = SiteOp(label="bad_project_onto", site="left", matrix=np.eye(2, dtype=np.complex128), project_onto=("root", 2))
-
     with pytest.raises(ValueError, match="invalid project_onto"):
-        _validate_site_ops(tns, [spec])
-
-
-def test_validate_site_ops_rejects_unknown_site() -> None:
-    tns = _build_three_site_state()
-    spec = SiteOp(label="missing", site="ghost", matrix=np.eye(2, dtype=np.complex128))
-
+        _validate_site_ops(tns, [SiteOp("bad", "left", np.eye(2), project_onto=("root", 2))])
     with pytest.raises(ValueError, match="not in the tree topology"):
-        _resolve_site_ops([spec], "numpy", tns.phys_dim_by_site)
-
-
-def test_validate_site_ops_rejects_dimension_mismatch() -> None:
-    tns = _build_three_site_state()
-    spec = SiteOp(
-        label="bad_dim",
-        site="left",
-        matrix=np.eye(3, dtype=np.complex128),
-    )
-
-    with pytest.raises(ValueError) as caught:
-        _validate_site_ops(tns, [spec])
-    message = str(caught.value)
-    assert all(detail in message for detail in ("bad_dim", "left", "(2, 2)", "(3, 3)"))
-
-
-def test_validate_site_ops_rejects_duplicate_labels() -> None:
-    tns = _build_three_site_state()
-    specs = [
-        SiteOp(label="dup", site="left", matrix=np.eye(2, dtype=np.complex128)),
-        SiteOp(label="dup", site="right", matrix=np.eye(2, dtype=np.complex128)),
-    ]
-
+        _resolve_site_ops([SiteOp("missing", "ghost", np.eye(2))], "numpy", tns.phys_dim_by_site)
+    with pytest.raises(ValueError, match="bad_dim"):
+        _validate_site_ops(tns, [SiteOp("bad_dim", "left", np.eye(3))])
     with pytest.raises(ValueError, match="Duplicate SiteOp label"):
-        _validate_site_ops(tns, specs)
+        _validate_site_ops(tns, [SiteOp("dup", "left", np.eye(2)), SiteOp("dup", "right", np.eye(2))])
 
 
-def test_evolve_records_site_measurements_without_hist() -> None:
+def test_evolve_records_site_measurements_and_step_seconds() -> None:
     tns, tno = _build_small_problem()
-    z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128)
-    spec = SiteOp(label="leaf_z", site="leaf", matrix=z)
-    tns = embed_chi(tns, requested_chi_by_bond=_uniform_requested_chi(tns, 4))
+    spec = SiteOp(label="leaf_z", site="leaf", matrix=np.diag([1.0, -1.0]).astype(np.complex128))
+    embedded = embed_chi(tns, requested_chi_by_bond={bond: 4 for bond in tns.topology.bonds()})
+    expected_initial = compute_site_op_expect_vals(embedded, [spec])["leaf_z"]
 
-    result = evolve(
-        tns,
-        tno,
-        evolve_times=[0.0, 0.02, 0.04, 0.06],
-        site_ops=[spec],
-    )
+    result = evolve(embedded, tno, evolve_times=[0.0, 0.02, 0.04, 0.06], site_ops=[spec], backend="numpy", show_progress=False)
 
-    assert not hasattr(result, "hist")
-    assert np.allclose(result.times, np.array([0.0, 0.02, 0.04, 0.06], dtype=np.float64))
-    assert result.measurements_by_label["leaf_z"].shape == (4,)
-    assert result.measurements_by_label["leaf_z"].dtype == np.complex128
+    vals = result.measurements_by_label["leaf_z"]
+    assert vals.shape == (4,) and vals.dtype == np.complex128
+    np.testing.assert_allclose(vals[0], expected_initial)
+    np.testing.assert_allclose(vals[-1], compute_site_op_expect_vals(result.latest_tns, [spec])["leaf_z"])
+    step_seconds = result.measurements_by_label["step_seconds"]
+    assert np.isnan(step_seconds[0]) and np.all(step_seconds[1:] > 0)
+    assert not any(label.startswith("gpu_") for label in result.measurements_by_label)
 
 
-def test_evolve_measurements_include_initial_and_final_samples() -> None:
+@pytest.mark.gpu
+@pytest.mark.skipif(not _has_cupy(), reason="CuPy unavailable")
+def test_evolve_records_gpu_memory_series_on_cupy() -> None:
     tns, tno = _build_small_problem()
-    z = np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128)
-    spec = SiteOp(label="leaf_z", site="leaf", matrix=z)
-    requested_chi_by_bond = _uniform_requested_chi(tns, 4)
-    embedded_initial = embed_chi(tns, requested_chi_by_bond=requested_chi_by_bond)
-    expected_initial = compute_site_op_expect_vals(embedded_initial, [spec])[spec.label]
+    spec = SiteOp(label="leaf_z", site="leaf", matrix=np.diag([1.0, -1.0]).astype(np.complex128))
+    result = evolve(tns, tno, evolve_times=[0.0, 0.02, 0.04, 0.06], site_ops=[spec], backend="cupy", show_progress=False, gpu_peak_every=2)
+    peak, used, pool = (result.measurements_by_label[label] for label in ("gpu_peak_gib", "gpu_used_gib", "gpu_pool_gib"))
+    assert np.all(np.isnan(peak[[0, 1, 3]])) and peak[2] > 0
+    assert np.all(used > 0) and np.all(pool >= used) and pool[2] >= peak[2]
 
-    result = evolve(
-        embedded_initial,
-        tno,
-        evolve_times=[0.0, 0.02, 0.04, 0.06],
-        site_ops=[spec],
-    )
 
-    measurements = result.measurements_by_label["leaf_z"]
-    assert measurements.shape == (4,)
-    assert np.allclose(measurements[0], expected_initial)
-    assert np.allclose(measurements[-1], compute_site_op_expect_vals(result.latest_tns, [spec])[spec.label])
+@pytest.mark.gpu
+@pytest.mark.skipif(not _has_cupy(), reason="CuPy unavailable")
+def test_gpu_memory_recorder_peak_follows_pool_allocations() -> None:
+    import cupy
+
+    from treetn.backend.memory import _GPUMemoryRecorder
+
+    recorder, pool = _GPUMemoryRecorder(), cupy.get_default_memory_pool()
+    with recorder.track_peak():
+        start = pool.used_bytes()
+        big = cupy.empty(2**22, dtype=cupy.complex128)
+        del big
+        small = cupy.empty(2**10, dtype=cupy.complex128)
+    assert recorder._live == pool.used_bytes()
+    assert recorder.peak_gib() * 2**30 >= start + 2**26
+    del small

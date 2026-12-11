@@ -22,7 +22,7 @@ def convert(mydir: Path) -> Path:
         i, j = (coords.index(coord) for coord in pair)
         vals[i, j] = vals[j, i] = data[:, 1]
 
-    sd_mat = SDMatrix(freqs, vals, coords, metadata={"source_files": [str(mydir / file) for file in srcs.values()]})
+    sd_mat = SDMatrix(freqs, vals, coords, metadata={"source_files": list(srcs.values())})
     return save_sd_mat(sd_mat, mydir / "sd_mat.h5", overwrite=True)
 
 

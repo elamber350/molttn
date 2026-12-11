@@ -1,23 +1,136 @@
+import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
 import numpy as np
 
+from chain_mapping.chain_coeffs.io import load_bath
 from treetn.backend import BackendName
 from treetn.dynamics import EvolutionRun, concatenate_evolution_runs, evolve, resolve_evolve_times, resolve_step_times
-from treetn.networks import SiteOp, TreeTNO, TreeTNS, compute_site_op_expect_vals, embed_chi
+from treetn.networks import SiteOp, TreeTNO, TreeTNS, compute_site_op_expect_vals, embed_chi, tno_tensors_equal, validate_tns_tno_compatibility
 
-from ..bath_chains.adaptive import ChainGrowth, FockGrowth
+from ..bath_chains import obb as obb_mod
+from ..bath_chains.adaptive import ChainGrowth, FockGrowth, Hook, combine_hooks, initial_chain_fock_dims, initial_chain_lengths, make_chain_grow_hook, make_fock_grow_hook
 from . import network
 from .config import TTNConfig
-from .inputs import AIEInputs, build_aie_inputs
 from .plotting import plot_aie_run
-from .pulses import GaussianPulse, pulse_metadata
-from .results import AIEResumeData, AIERunResult, save_aie_ckpt, save_aie_run_outputs, write_aie_workflow_info
+from .pulses import GaussianPulse, make_pulse_hooks, pulse_metadata, resolve_pulse
+from .results import AIEResumeData, AIERunResult, load_aie_resume_data, save_aie_ckpt, save_aie_run_outputs, write_aie_workflow_info
 from .system import ElectronicSystem
 
 RUN_MODES = ("absorption", "imaginary", "emission")
+
+
+@dataclass(frozen=True)
+class _AIEInputs:
+    """State, operators, hooks and metadata that 'run_lvc_aie' builds once and every mode shares."""
+
+    system: ElectronicSystem
+    tns: TreeTNS
+    tno: TreeTNO
+    site_ops: tuple[SiteOp, ...]
+    requested_chi_by_bond: dict[tuple[str, str], int]
+    adaptive_basis_hook: Hook | None
+    sites_to_record_phys_dims: tuple[str, ...]
+    pulse: GaussianPulse | None
+    update_tdep_ham: Callable[[TreeTNO, float], None] | None
+    restore_static_ham: Callable[[TreeTNO], None] | None
+    resume: AIEResumeData | None
+    config: dict
+    bath_path: Path
+
+
+def _check_resume(resume: AIEResumeData, system: ElectronicSystem) -> None:
+    """Reject a saved run without a mode, from another model, dipoles or energy reference, or with an inconsistent TNS and TNO."""
+    metadata = resume.metadata
+    if "run_mode" not in metadata:
+        raise ValueError("Saved run metadata is missing run_mode.")
+    if not np.array_equal(metadata["dipoles"], system.dipoles):
+        raise ValueError("Resume dipoles differ from the configuration.")
+    if "model" in metadata and str(metadata["model"]) != system.name:
+        raise ValueError(f"Cannot resume {system.name} run from a checkpoint with model={str(metadata['model'])!r}.")
+    if not np.isclose(float(metadata["energy_ref"]), system.frame_energy, rtol=0.0, atol=1e-14):
+        raise ValueError("Resume energy reference differs from the configuration.")
+    validate_tns_tno_compatibility(resume.evolution.latest_tns, resume.evolution.tno)
+
+
+def _check_resume_tno(stored: TreeTNO, tno: TreeTNO, restore_static_ham: Callable[[TreeTNO], None] | None) -> None:
+    """Reject a saved Hamiltonian that differs from the rebuilt static one; make_pulse_hooks checks the driven blocks."""
+    if restore_static_ham is not None:
+        stored = TreeTNO(stored.topology, {site: tensor.copy() for site, tensor in stored.site_tensors.items()})
+        restore_static_ham(stored)
+    # tno_tensors_equal also accepts the dense chain tensors of checkpoints written before they were banded.
+    if stored.topology != tno.topology or any(not tno_tensors_equal(stored.site_tensors[site], tensor) for site, tensor in tno.site_tensors.items()):
+        raise ValueError("Resume Hamiltonian/topology differs from the current coefficients and configuration.")
+
+
+def _build_aie_inputs(
+    system: ElectronicSystem,
+    bath_path: str | Path,
+    *,
+    ttn_config: TTNConfig,
+    temp_K: float,
+    chain_growth: ChainGrowth | None,
+    fock_growth: FockGrowth | None,
+    pulse: GaussianPulse | None,
+    resume_from: str | Path | None,
+) -> _AIEInputs:
+    """Load the bath and optional resume file, then build the TNS, TNO, observables, bond dimensions and hooks."""
+    bath_path = Path(bath_path).expanduser().resolve()
+    bath = load_bath(bath_path, temp_K=temp_K)
+    resume = load_aie_resume_data(resume_from) if resume_from is not None else None
+    if resume is not None:
+        _check_resume(resume, system)
+    net = network.resolve_network(system, bath, ttn_config=ttn_config)
+    branches = net.branches
+    phys_dim_by_site = None
+    if chain_growth is not None and resume is None:
+        lengths = initial_chain_lengths(branches, chain_init_len=chain_growth.init_len, lrc_tail_tol=chain_growth.lrc_tail_tol)
+        phys_dim_by_site = initial_chain_fock_dims(branches, lengths)
+        for branch in branches:
+            print(f"Initial chain length {branch.anchor}: {lengths[branch.anchor]} active / {len(branch.sites)} maximum sites", flush=True)
+    tns = resume.evolution.latest_tns if resume is not None else network.build_initial_tns(net, phys_dim_by_site=phys_dim_by_site, driven=pulse is not None)
+    tno = network.build_tno(net, phys_dim_by_site=tns.phys_dim_by_site)
+    requested_chi_by_bond = network.build_requested_chi(net)
+    factories = network.bath_tno_factories(net)
+    obb_hook = None
+    if net.obb_layout is not None:
+        obb_hook = obb_mod.make_leaf_bond_hook(net.obb_layout)
+        print(f"OBB: {len(net.obb_layout.leaf_sites)} split sites, OBB dims {ttn_config.obb_dim_prof_by_coord}", flush=True)
+    chain_hook = min_dim_by_site = None
+    if chain_growth is not None:
+        min_dim_by_site = {site: dim for branch in branches for site, dim in zip(branch.sites, branch.fock_dims)}
+        chain_hook = make_chain_grow_hook(branches, factories, chain_growth, requested_chi_by_bond=requested_chi_by_bond)
+    adaptive_basis_hook = combine_hooks(make_fock_grow_hook(factories, fock_growth, min_dim_by_site=min_dim_by_site), chain_hook, obb_hook)
+    config = {
+        **system.run_metadata(),
+        **asdict(ttn_config),
+        "router_layout": json.dumps(ttn_config.router_layout.tree),
+        "chain_growth": None if chain_growth is None else asdict(chain_growth),
+        "fock_growth": None if fock_growth is None else asdict(fock_growth),
+    }
+
+    pulse = resolve_pulse(pulse, resume)
+    update_tdep_ham, restore_static_ham = make_pulse_hooks(pulse, energy_ref=system.frame_energy, blocks=network.build_pulse_blocks(net), resume=resume)
+    if resume is not None:
+        _check_resume_tno(resume.evolution.tno, tno, restore_static_ham)
+    return _AIEInputs(
+        system=system,
+        tns=tns,
+        tno=tno,
+        site_ops=network.build_site_ops(net, fock_edge_offset=0 if fock_growth is None else fock_growth.offset),
+        requested_chi_by_bond=requested_chi_by_bond,
+        adaptive_basis_hook=adaptive_basis_hook,
+        sites_to_record_phys_dims=tuple(site for branch in branches for site in branch.sites),
+        pulse=pulse,
+        update_tdep_ham=update_tdep_ham,
+        restore_static_ham=restore_static_ham,
+        resume=resume,
+        config=config,
+        bath_path=bath_path,
+    )
 
 
 def _apply_lab_frame_phase_to_dcfs(dcfs: dict[str, np.ndarray], *, times: np.ndarray, energy_ref: float, labels: tuple[str, ...]) -> dict[str, np.ndarray]:
@@ -145,7 +258,7 @@ def run_lvc_aie(
     if unknown_modes := set(ckpt_overwrite_by_mode).difference(RUN_MODES):
         raise ValueError(f"ckpt_overwrite_by_mode contains unknown run modes: {sorted(unknown_modes)}.")
     output_dir = None if output_dir is None else Path(output_dir).expanduser().resolve()
-    inputs = build_aie_inputs(
+    inputs = _build_aie_inputs(
         system,
         bath_path,
         ttn_config=ttn_config,
@@ -189,7 +302,7 @@ def run_lvc_aie(
 
 
 def _run_mode(
-    inputs: AIEInputs,
+    inputs: _AIEInputs,
     mode: str,
     initial_tns: TreeTNS,
     tno: TreeTNO,

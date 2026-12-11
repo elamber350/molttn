@@ -5,8 +5,8 @@ import numpy as np
 
 from plot_style import literal_label, load_matplotlib, make_colorbar_mapping, panel_figsize, plot_colored_series, save_figure, set_bilinear_site_axis, time_colorbar
 
-from .layout import parse_bath_site
-from .observables import fock_edge_label, parse_fock_edge_label, parse_fock_occ_label
+from .branch import parse_bath_site
+from .operators import fock_edge_label, parse_fock_edge_label, parse_fock_occ_label
 
 FOCK_EDGE_FLOOR = 1e-16
 FOCK_METRIC_SPECS = {"fock_occ": (0, "Total Occupation"), "fock_edge": (1, "Fock Edge Occupation"), "fock_dim": (2, "Current Fock Dimension")}

@@ -37,7 +37,7 @@ def main():
         source_metadata = {k: v.tolist() if isinstance(v, np.ndarray) else v.item() if isinstance(v, np.generic) else v for k, v in f.attrs.items()}
 
     metadata = {
-        "source_file": str(input_path),
+        "source_file": input_path.name,
         "source_metadata": source_metadata,
         "bath_symmetry": "porphin",
         "zero_frequency_policy": "zero sample omitted; positive-frequency trapezoidal rule",

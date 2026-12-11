@@ -8,12 +8,11 @@ from .coefficients import ChainCoeffs
 from .recurrence import build_chain
 
 
-def factor_sd_matrix(sd_mat, *, gauge: str = "cholesky_lower", rtol: float = SD_MATRIX_RTOL) -> np.ndarray:
+def factor_sd_matrix(sd_mat, *, gauge: str = "cholesky", rtol: float = SD_MATRIX_RTOL) -> np.ndarray:
     """Return a semidefinite spectral-density matrix factor with a nonnegative diagonal.
 
     Gauges:
-        cholesky_lower: lower-triangular L; first source's chain couples to every later source.
-        cholesky_upper: upper-triangular L; 1<->N mirror of cholesky_lower.
+        cholesky: lower-triangular L; first source's chain can couple to every later source.
         symmetric: L = D^1/2 R^1/2 with D = diag(J) and R the correlation matrix. Generalizes the 2-source construction in J. Chem. Phys. 155, 144112 (2021).
 
     Args:
@@ -26,6 +25,7 @@ def factor_sd_matrix(sd_mat, *, gauge: str = "cholesky_lower", rtol: float = SD_
         Factors with the same shape and a fixed anchor for every column.
         Zero columns are retained.
     """
+    gauge = normalize_gauge(gauge)
     sd_mat = validate(sd_mat, ndim=3, name="sd_mat")
     if sd_mat.shape[0] != sd_mat.shape[1] or 0 in sd_mat.shape:
         raise ValueError("SD matrix must have shape (source, source, frequency), with nonzero dimensions.")
@@ -44,14 +44,10 @@ def factor_sd_matrix(sd_mat, *, gauge: str = "cholesky_lower", rtol: float = SD_
     if np.any(have_eigval_below_neg_tol):
         raise ValueError(f"SD matrix is not positive semidefinite at frequency index {np.flatnonzero(have_eigval_below_neg_tol)[0]}.")
 
-    if gauge == "symmetric":
-        factors = _symmetric_factor(symmetrized_normalized_sd_mat, tol)
-    elif gauge == "cholesky_upper":
-        factors = _cholesky_factor(symmetrized_normalized_sd_mat[::-1, ::-1], tol)[::-1, ::-1]
-    elif gauge == "cholesky_lower":
+    if gauge == "cholesky":
         factors = _cholesky_factor(symmetrized_normalized_sd_mat, tol)
     else:
-        raise ValueError(f"Unknown factor gauge {gauge!r}.")
+        factors = _symmetric_factor(symmetrized_normalized_sd_mat, tol)
 
     # Include small asymmetries in the reported reconstruction bound.
     error = np.max(np.abs(sd_mat / sd_mat_normalizers - np.einsum("ikf,jkf->ijf", factors, factors)), axis=(0, 1))
@@ -94,7 +90,7 @@ def _symmetric_factor(pos_semidef_matrix: np.ndarray, tol: np.ndarray) -> np.nda
     return np.where(both, scale[:, None, :] * root, 0.0)
 
 
-def build_correlated_chains(freqs, factors, weights, coords: Sequence[str], *, n_coeffs: int | Mapping[str, int], temp_K: float, gauge: str = "cholesky_lower") -> tuple[ChainCoeffs, ...]:
+def build_correlated_chains(freqs, factors, weights, coords: Sequence[str], *, n_coeffs: int | Mapping[str, int], temp_K: float, gauge: str = "cholesky") -> tuple[ChainCoeffs, ...]:
     """Map each factor column using the existing scalar recurrence.
 
     The grid can include negative thermal frequencies.
@@ -128,22 +124,25 @@ def build_correlated_chains(freqs, factors, weights, coords: Sequence[str], *, n
     for coord, length in lengths.items():
         lengths[coord] = validate(length, dtype=int, ge=1, name=f"n_coeffs[{coord}]")
 
-    chains = []
-    for col, anchor in enumerate(coords):
-        amplitudes = factors[:, col]
-        h = amplitudes[col]
-        if np.any(amplitudes[:, h == 0] != 0):
-            raise ValueError(f"Anchor {anchor} does not cover the support of its factor column.")
-        support = h != 0
-        if not np.any(support):
-            raise ValueError(f"Coordinate {anchor} has no chain: its SD is zero after windowing or is fully dependent on earlier coordinates in its correlation block. Remove it or reorder the block.")
-        if np.any(h < 0):
-            raise ValueError("Anchor factors must be nonnegative in the chosen factor gauge.")
-        sources = [i for i in range(len(coords)) if i != col and np.any(amplitudes[i] != 0)]
-        anchor_weights = np.pi * h[support] ** 2 * weights[support]
-        coupled = tuple(np.pi * amplitudes[i, support] * h[support] * weights[support] for i in sources)
-        chains.append(build_chain(
-            freqs[support], anchor_weights, n_coeffs=min(lengths[anchor], int(support.sum())),
-            anchor=anchor, temp_K=temp_K, gauge=gauge, lrc_coords=tuple(coords[i] for i in sources), coupled_weights_channels=coupled,
-        ))
-    return tuple(chains)
+    return tuple(build_column_chain(freqs, factors, weights, coords, col, n_coeffs=lengths[anchor], temp_K=temp_K, gauge=gauge) for col, anchor in enumerate(coords))
+
+
+def build_column_chain(freqs, factors, weights, coords: Sequence[str], col: int, *, n_coeffs: int, temp_K: float, gauge: str) -> ChainCoeffs:
+    """Map factor column 'col', anchored at coords[col], with inputs already validated by build_correlated_chains."""
+    anchor = coords[col]
+    amplitudes = factors[:, col]
+    h = amplitudes[col]
+    if np.any(amplitudes[:, h == 0] != 0):
+        raise ValueError(f"Anchor {anchor} does not cover the support of its factor column.")
+    support = h != 0
+    if not np.any(support):
+        raise ValueError(f"Coordinate {anchor} has no chain: its SD is zero after windowing or is fully dependent on earlier coordinates in its correlation block. Remove it or reorder the block.")
+    if np.any(h < 0):
+        raise ValueError("Anchor factors must be nonnegative in the chosen factor gauge.")
+    sources = [i for i in range(len(coords)) if i != col and np.any(amplitudes[i] != 0)]
+    anchor_weights = np.pi * h[support] ** 2 * weights[support]
+    coupled = tuple(np.pi * amplitudes[i, support] * h[support] * weights[support] for i in sources)
+    return build_chain(
+        freqs[support], anchor_weights, n_coeffs=min(n_coeffs, int(support.sum())),
+        anchor=anchor, temp_K=temp_K, gauge=gauge, lrc_coords=tuple(coords[i] for i in sources), coupled_weights_channels=coupled,
+    )

@@ -17,7 +17,7 @@ class ChainCoeffs:
 
     anchor: str
     temp_K: float = field(kw_only=True)
-    gauge: str = field(default="cholesky_lower", kw_only=True)
+    gauge: str = field(default="cholesky", kw_only=True)
     lrc_coords: tuple[str, ...] = field(default=(), kw_only=True)
     ose_prof: Sequence[float]
     nnc_prof: Sequence[float]
@@ -26,7 +26,8 @@ class ChainCoeffs:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "temp_K", validate(self.temp_K, ge=0, name="temp_K"))
-        object.__setattr__(self, "gauge", normalize_gauge(self.gauge))
+        # Keep the original mapping label when loading or slicing historical coefficients.
+        object.__setattr__(self, "gauge", normalize_gauge(self.gauge, allow_legacy=True))
         lrc_coords, ose_prof, nnc_prof, lrc_profs = normalize_chain_data(self.anchor, self.ose_prof, self.nnc_prof, self.lrc_profs, self.lrc_coords)
         object.__setattr__(self, "lrc_coords", lrc_coords)
         object.__setattr__(self, "ose_prof", ose_prof)

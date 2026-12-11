@@ -101,6 +101,12 @@ def _compute_aoa(tns: TreeTNS, site: Site, local_operator: Array, aa_env_by_neig
     return _labeled_einsum(operands, output_labels=list(virtual_labels_by_neighbor[target_neighbor]))
 
 
+def _compute_site_rdm_diagonal(tns: TreeTNS, site: Site, aa_env_by_neighbor: dict[Site, Array]) -> Array:
+    """Returns the diagonal of the reduced density matrix for 'site' without forming the d x d matrix."""
+    operands, _, phys_label, _ = _build_aa_site_operands(tns, site, aa_env_by_neighbor, target_neighbor=None, contract_phys=True)
+    return _labeled_einsum(operands, output_labels=[phys_label])
+
+
 def _compute_site_rdm(tns: TreeTNS, site: Site, aa_env_by_neighbor: dict[Site, Array]) -> Array:
     """Returns the reduced density matrix for 'site'."""
     operands, _, phys_out_label, phys_in_label = _build_aa_site_operands(tns, site, aa_env_by_neighbor, target_neighbor=None)
